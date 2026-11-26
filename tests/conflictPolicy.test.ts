@@ -222,6 +222,35 @@ describe('planFolderExecution：逐文件决议 > 策略默认 > 组默认', () 
     expect(execution.writes.map((w) => w.path)).toEqual([MANIFEST_PATH])
   })
 
+  it('切换 BLE 时阻止损坏现有入口，迁移后同步 cube.json 与生成区', async () => {
+    const oldConfig = { ...CONFIG, features: { ...CONFIG.features, ble: true } }
+    const prepared = preparedOf([{ path: 'cube.json', group: 'project_file', content: JSON.stringify(CONFIG) }], CONFIG)
+    const plan: ExportPlanEntry[] = [
+      { path: 'cube.json', group: 'project_file', action: 'update' },
+      { path: 'src/generated/ble.rs', group: 'generated', action: 'delete' },
+    ]
+    const disk = {
+      'src/main.rs': 'fn main() -> ! { generated::ble::start() }',
+      'src/generated/ble.rs': 'old code',
+      'Cargo.toml': '[dependencies]\nwchble = { path = "vendor/wchble" }',
+      'cube.json': JSON.stringify(oldConfig),
+    }
+    await expect(planFolderExecution(prepared, plan, disk, null, undefined))
+      .rejects.toThrow('src/main.rs 需要迁移后才能停用 BLE')
+    const migrated = { ...disk, 'src/main.rs': 'fn main() { generated::init(p); }' }
+    const execution = await planFolderExecution(prepared, plan, migrated, null, undefined)
+    expect(execution.deletes).toEqual(['src/generated/ble.rs'])
+    expect(execution.writes.map((write) => write.path)).toEqual(['cube.json', MANIFEST_PATH])
+    expect(execution.writes[0].data).toBe(JSON.stringify(CONFIG))
+    await expect(planFolderExecution(
+      preparedOf([], oldConfig),
+      [],
+      { 'src/main.rs': migrated['src/main.rs'] },
+      null,
+      undefined,
+    )).rejects.toThrow('src/main.rs 需要迁移后才能启用 BLE')
+  })
+
   it('不传 groupDefaults 时 Cargo.toml conflict 仍默认标记区合并（M1 等价）', async () => {
     const prepared = preparedOf([{ path: 'Cargo.toml', group: 'project_file', content: '[package]\nnew = 1' }], CONFIG)
     const execution = await planFolderExecution(

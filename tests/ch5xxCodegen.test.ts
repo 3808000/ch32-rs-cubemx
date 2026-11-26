@@ -246,6 +246,7 @@ describe('骨架（D2）', () => {
 
   it('BLE（wchble 后端）→ 生成 ble/board/diag 与 vendor 依赖', () => {
     const cfg = baseConfig({
+      clock: pllClock(6),
       features: { embassy: true, debugPrint: false, ble: true },
       ble: {
         role: 'peripheral',
@@ -275,6 +276,10 @@ describe('骨架（D2）', () => {
     const ble = contentOf(r, 'src/generated/ble.rs')
     expect(ble).toContain('const ADDRESS: [u8; 6] = [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa]')
     expect(ble).toContain('DEVICE_NAME: &str = "CH582M"')
+    expect(ble).toContain('board::init_with_rcc(clock::config())')
+    expect(ble).toContain('generated::init(peripherals)')
+    expect(contentOf(r, 'src/generated/clock.rs')).toContain('Config::PLL_80MHZ')
+    expect(contentOf(r, 'src/generated/mod.rs')).toContain('board::console(p.UART1, p.PA9)')
     expect(ble).toContain('SERVICE_UUID: u16 = 0xFFE0')
     expect(ble).toContain('ADV_INTERVAL_MS: u64 = 100')
     expect(ble).toContain('0x09, 0x43, 0x48, 0x35, 0x38, 0x32, 0x4d')

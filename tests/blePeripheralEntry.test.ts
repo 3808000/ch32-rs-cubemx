@@ -4,6 +4,7 @@ import type { BleConfig, ProjectConfig } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { getDeviceData } from '@/model/device'
 import { derivePeriCategories } from '@/components/PeripheralList.vue'
+import { defaultClock, presetToConfig } from '@/model/clock'
 import { checkConflicts } from '@/model/conflicts'
 import { parseProjectFile, serializeProjectFile } from '@/services/projectFile'
 
@@ -15,6 +16,8 @@ function config(overrides: Partial<ProjectConfig> = {}): ProjectConfig {
     version: 1,
     chip: 'CH582M',
     projectName: 'ble-entry',
+    halBackend: 'ch5xx-hal',
+    clock: presetToConfig(ch582.clock, ch582.clock.presets.find((item) => item.id === '80MHZ_PLL')!, defaultClock(ch582.clock)),
     pins: [],
     naming: { prefix: '' },
     peripherals: {},
@@ -106,11 +109,22 @@ describe('BLE 资源冲突', () => {
     expect(c[0].message).toContain('observer')
   })
 
-  it('LSI 32K → BLE_LSI_CLOCK warning；LSE 缺省无该项', () => {
+  it('LSI 32K → BLE_CLOCK_UNSUPPORTED error；LSE 缺省无该项', () => {
     const lsi = checkConflicts(config({ ble: bleConfig({ clock32k: 'lsi' }) }), ch582)
-    expect(lsi.filter((x) => x.code === 'BLE_LSI_CLOCK')).toHaveLength(1)
+    expect(lsi.find((x) => x.code === 'BLE_CLOCK_UNSUPPORTED')?.level).toBe('error')
     const lse = checkConflicts(config(), ch582)
-    expect(lse.filter((x) => x.code === 'BLE_LSI_CLOCK')).toHaveLength(0)
+    expect(lse.filter((x) => x.code === 'BLE_CLOCK_UNSUPPORTED')).toHaveLength(0)
+  })
+
+  it('未选 BLE 系统时钟、或占用诊断串口及引脚时，预检返回错误', () => {
+    const problems = checkConflicts(config({
+      clock: defaultClock(ch582.clock),
+      pins: [{ pin: 'PA9', mode: 'OUTPUT', params: {} }],
+    }), ch582)
+    expect(problems.find((item) => item.code === 'BLE_SYSCLK_UNSUPPORTED')?.level).toBe('error')
+    expect(problems.find((item) => item.code === 'BLE_CONSOLE_IN_USE')?.pins).toEqual(['PA9'])
+    const uart = checkConflicts(config({ peripherals: { UART1: { enabled: true, params: {} } } }), ch582)
+    expect(uart.find((item) => item.code === 'BLE_CONSOLE_IN_USE')?.peripheral).toBe('UART1')
   })
 
   it('backend=wchble 与缺省后端 → 无 BLE_BACKEND_UNSUPPORTED（已开放导出）', () => {

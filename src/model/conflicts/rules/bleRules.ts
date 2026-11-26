@@ -1,6 +1,7 @@
 // BLE 协议栈规则（M12，契约 D2/D3/D7）：运行时耦合 / LSE 引脚 / ADC 抢占 / 设备名长度 / MAC 格式。
 // 纯函数：只在 features.ble 开启时输出；未启用时零冲突（数据驱动，不做芯片名分支）。
 import { DEFAULT_BLE_CONFIG, type BleConfig } from '@/model/types/project'
+import { defaultClock, matchPreset } from '@/model/clock'
 import type { ConflictContext } from './context'
 
 /** 广播/扫描响应负载上限 31 字节（含 TLV 头），对齐 A2 模板（codegen/ch58x/ble.ts）。 */
@@ -110,12 +111,36 @@ export function runBleRules(ctx: ConflictContext): void {
         })
       }
     }
-    if (cap.requires?.lse && (ble.clock32k ?? 'lse') === 'lsi') {
+    if (cap.requires?.lse && ble.clock32k === 'lsi') {
       push({
-        code: 'BLE_LSI_CLOCK',
-        level: 'warning',
-        message: 'BLE 32K 选择 LSI（内部 RC）：未移植 LSI 校准，连接稳定性未保证；建议改用 LSE 外部 32.768kHz 晶振',
+        code: 'BLE_CLOCK_UNSUPPORTED',
+        level: 'error',
+        peripheral: cap.instance,
+        message: 'wchble 导出要求外部 32.768 kHz 晶振，请将 BLE 32K 时钟源设为 LSE',
       })
+    }
+    const clock = config.clock ?? defaultClock(data.clock)
+    if (cap.clockPreset && matchPreset(data.clock, clock)?.id !== cap.clockPreset) {
+      const required = data.clock.presets.find((preset) => preset.id === cap.clockPreset)?.label
+      push({
+        code: 'BLE_SYSCLK_UNSUPPORTED',
+        level: 'error',
+        message: `wchble 导出要求系统时钟预设 ${required ?? cap.clockPreset}，请在时钟树应用该预设`,
+      })
+    }
+    if (cap.console) {
+      const { pin, peripheral } = cap.console
+      const busy = pins.filter((assignment) =>
+        assignment.pin === pin || assignment.function?.startsWith(`${peripheral}_`),
+      )
+      if (busy.length > 0 || config.peripherals?.[peripheral]?.enabled) {
+        push({
+          code: 'BLE_CONSOLE_IN_USE',
+          level: 'error',
+          ...(busy.length > 0 ? { pins: busy.map((assignment) => assignment.pin) } : { peripheral }),
+          message: `BLE 诊断控制台占用 ${peripheral} 和 ${pin}，请释放冲突资源后导出`,
+        })
+      }
     }
   }
 

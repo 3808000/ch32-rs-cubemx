@@ -5,7 +5,7 @@
 // 与 legacy ch58x 管线的差异（有意为之）：
 // - 骨架含 build.rs（-Tlink.x）与 .cargo [unstable] build-std=["core"]；三档 Cargo feature 矩阵；
 // - 外设 API 换成 ch5xx-hal（Peri 句柄、UART rx/tx 顺序、SPI 全双工、I2C 无上拉、ADC 通道=GPIO 单例）；
-// - BLE（WCH blob shim）已归档（archive/m18-ble-shim）：生成期直接报错，wchble 后端待 19.4 接通；
+// - BLE 使用 wchble 和 Trouble 的协作式轮询入口；
 // - 生成期校验补齐 HAL 会返回 Err 的档（D5 五类 code）。
 import type { CodegenResult, CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import { checkConflicts } from '@/model/conflicts'
@@ -75,7 +75,7 @@ export function generateCh5xxProject(
   const bleRender = ble ? renderBle(config) : null
   if (bleRender?.error) errors.push(bleRender.error)
 
-  // 3. 时钟：预设关联常量 / 显式 PLL / HSE；BLE 档 32K 由 main.rs 调 shim
+  // 3. 时钟：普通与 BLE 入口共用系统时钟配方；BLE 板级初始化启用外部 32K。
   const clockPlan = {
     ...resolveClock(config, data),
     clock32k,

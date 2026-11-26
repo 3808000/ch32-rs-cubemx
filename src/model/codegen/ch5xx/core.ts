@@ -27,6 +27,15 @@ export function renderCoreGenerated(
   }
   for (const m of peripherals) fields.push(...m.fields)
 
+  const console = config.features.ble ? data.peripherals.ble?.console : undefined
+  if (console) {
+    fields.push({
+      name: 'ble_console',
+      type: 'board::Console',
+      init: `board::console(p.${console.peripheral}, p.${console.pin})`,
+    })
+  }
+
   return {
     path: 'src/generated/mod.rs',
     content: render(T.MOD_RS_TPL, { modules, fields }),

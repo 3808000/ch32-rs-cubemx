@@ -94,6 +94,8 @@ export interface ProjectConfig {
 /** M19：BLE 生成后端。shim（WCH blob）已归档，只保留 wchble。 */
 export type BleBackendId = 'wchble'
 
+export const DEFAULT_WCHBLE_ADDRESS = 'C1:FF:EE:58:02:03'
+
 export interface BleConfig {
   /** GAP 角色：peripheral 含生成的简单 GATT 服务（read/notify + write 特征） */
   role: 'peripheral' | 'broadcaster' | 'observer'

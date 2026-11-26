@@ -6,10 +6,11 @@
 // Generation 说明导出选项并打开 CodegenDialog（与 Pinout 共用同一生成服务）；
 // Advanced 展示 M1 再生成安全网的 fileGroup 策略、M8 类别级冲突策略（Automatic Conflict Handling Rules）
 // 与冲突决议选项。
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive } from 'vue'
 import { Expand, Fold, FolderOpened, Menu, Promotion } from '@element-plus/icons-vue'
 import type { BleConfig, ConflictPolicyMode, ConflictResolution, FileGroup } from '@/model/types'
 import { useProjectStore } from '@/controllers/project'
+import { useBleFields } from '@/components/peripherals/useBleFields'
 import { HAL_GIT, CH58X_HAL_GIT, CH58X_HAL_REV } from '@/model/codegen/halRev'
 import { CH5XX_HAL_GIT, CH5XX_HAL_REV } from '@/model/codegen/ch5xx'
 import { BLE_NAME_BUDGET } from '@/model/conflicts/rules/bleRules'
@@ -94,19 +95,11 @@ const bleRoleOptions: { value: BleConfig['role']; label: string; desc: string }[
   { value: 'observer', label: 'observer', desc: '只扫描不连接：打印对端地址/RSSI 并周期重扫' },
 ]
 
-const bleMacSourceOptions: { value: BleConfig['macSource']; label: string; desc: string }[] = [
-  { value: 'factory', label: '出厂 MAC（推荐）', desc: '读取 ISP ROM 中的唯一地址（ch5xx 经 libISP583 ROM 命令）' },
-  { value: 'default', label: 'HAL 固定值', desc: '11:22:33:44:55:66（Config::default，仅调试用，多设备会撞址）' },
-  { value: 'custom', label: '自定义', desc: '按人读序生成 MacAddress::from_msb' },
-]
+const { macOptions, macSource, macDesc, macDraft, uuidDraft, commitMac, commitUuid } = useBleFields()
 
 const bleRoleDesc = computed(() => bleRoleOptions.find((o) => o.value === store.ble.role)?.desc ?? '')
 const bleBackends = computed(() => store.deviceData.peripherals.ble?.backends ?? [])
 const bleBackend = computed(() => store.ble.backend ?? 'wchble')
-const bleMacSourceDesc = computed(
-  () => bleMacSourceOptions.find((o) => o.value === store.ble.macSource)?.desc ?? '',
-)
-
 function setBleEnabled(v: boolean) {
   // 开启自动打开 embassy（setFeatures 内互锁兜底）；BLE 生成按 busy-poll 处理
   store.setFeatures({ ble: v, ...(v ? { embassy: true } : {}) })
@@ -145,14 +138,6 @@ function setScanMs(v: number | undefined) {
   if (typeof v === 'number' && Number.isFinite(v)) store.setBle({ scanMs: v })
 }
 
-function setMacSource(source: BleConfig['macSource']) {
-  store.setBle({ macSource: source })
-}
-
-function setCustomMac(mac: string) {
-  store.setBle({ mac: mac })
-}
-
 function setActiveScan(v: boolean) {
   store.setBle({ activeScan: v })
 }
@@ -160,41 +145,6 @@ function setActiveScan(v: boolean) {
 /** M14：BLE 32K 时钟源（lse 缺省=enable_lse+SelRTCClock=0；lsi 回退=SelRTCClock=1） */
 function setBleClock32k(v: 'lse' | 'lsi') {
   store.setBle({ clock32k: v })
-}
-
-/** UUID16 输入显示为 0xFFE0 风格；解析接受带/不带 0x 前缀的十六进制。 */
-function fmtUuid(n: number): string {
-  return `0x${(n & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`
-}
-
-/** el-input 只给 :model-value 时每次按键会被 prop 重置：本地草稿承接输入，change 时提交。 */
-const uuidDraft = reactive({ serviceUuid16: '', notifyUuid16: '', writeUuid16: '' })
-const macDraft = ref('')
-function syncBleDrafts() {
-  uuidDraft.serviceUuid16 = fmtUuid(store.ble.serviceUuid16)
-  uuidDraft.notifyUuid16 = fmtUuid(store.ble.notifyUuid16)
-  uuidDraft.writeUuid16 = fmtUuid(store.ble.writeUuid16)
-  macDraft.value = store.ble.mac ?? ''
-}
-watch(
-  () => [store.ble.serviceUuid16, store.ble.notifyUuid16, store.ble.writeUuid16, store.ble.mac],
-  syncBleDrafts,
-)
-syncBleDrafts()
-
-function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: string) {
-  const n = Number.parseInt(String(text).trim().replace(/^0x/i, ''), 16)
-  if (!Number.isInteger(n) || n < 0 || n > 0xffff) {
-    store.notify(`UUID16 非法：${text}（需 0x0000–0xFFFF）`, 'warning')
-    return
-  }
-  const patch: Partial<BleConfig> =
-    field === 'serviceUuid16'
-      ? { serviceUuid16: n }
-      : field === 'notifyUuid16'
-        ? { notifyUuid16: n }
-        : { writeUuid16: n }
-  store.setBle(patch)
 }
 
 // ---- Generation（M7：一切生成决议在页内，对齐 CubeMX2，无二次弹窗） ----
@@ -205,6 +155,7 @@ const {
   writingFolder,
   exportMode,
   folderTarget,
+  folderError,
   canWriteFolder,
   folderHint,
   report,
@@ -545,9 +496,9 @@ function onGenerate() {
             BLE 档使用 busy-poll 运行时（连续轮询无 delay）：{{ isCh5xx
               ? 'ch5xx-hal 不提供 BLE：生成器接入 wchble（RF/LL/软 HCI）与 Trouble Host（GAP/ATT/GATT），不链接任何 WCH BLE 二进制。'
               : '绕开上游 ch58x-hal embassy 时间驱动（SysTick 空闲停计）与 qingke-rt 启动缺陷（mstatus.MIE=0）。' }}
-            32K 低频域缺省 LSE（外部 32.768kHz 晶振，官方模组标配；M14 实机连接建立已验证）；无晶振板可选 LSI 回退（未移植 LSI 校准，连接稳定性未保证）。
+            32K 低频域缺省 LSE（外部 32.768kHz 晶振，官方模组标配；M14 实机连接建立已验证），导出要求 LSE。
             PA10/PA11（X32KI/X32KO）仍按 M12 契约保留不可分配。
-            固定 ATT MTU 23、TX 6dBm、无绑定存储（SNV）；GPIO 异步等待本期 BLE 档不提供。详见 README 与契约文档。
+            ATT MTU 协商上限为 64。配对与绑定不在首版导出范围。
           </p>
           <div class="ps-rows">
             <div class="ps-row">
@@ -583,7 +534,7 @@ function onGenerate() {
                   @input="setBleName($event)"
                 />
                 <span class="ps-note" :class="{ 'ps-runtime-warn': bleNameTooLong }">
-                  UTF-8 {{ bleNameBytes }} 字节（{{ store.ble.role }} 广播/扫描响应名称上限 {{ bleNameBudget }} 字节 · GAP 上限 {{ BLE_GAP_NAME_MAX }}；广播短名截断 8 字节）
+                  UTF-8 {{ bleNameBytes }} 字节（{{ store.ble.role }} 广播/扫描响应名称上限 {{ bleNameBudget }} 字节 · GAP 上限 {{ BLE_GAP_NAME_MAX }}）
                 </span>
               </div>
             </div>
@@ -598,7 +549,7 @@ function onGenerate() {
                   :step="10"
                   @change="setAdvInterval($event)"
                 />
-                <span class="ps-note">ms；生成换算 0.625ms 单位（TGAP_DISC_ADV_INT_MIN/MAX，范围 20–10240）</span>
+                <span class="ps-note">ms（生成时换算为 0.625 ms 单位）</span>
               </div>
             </div>
             <div class="ps-row">
@@ -611,7 +562,7 @@ function onGenerate() {
                 <span class="ps-note" :class="{ 'ps-runtime-warn': (store.ble.clock32k ?? 'lse') === 'lsi' }">
                   {{ (store.ble.clock32k ?? 'lse') === 'lse'
                     ? `wchble 首版固定外部 32.768kHz 晶振（生成 board 初始化里上电 XT32K）；连接建立实机已验证`
-                    : `无晶振板回退：wchble 未验证 LSI，导出会被生成期错误阻止` }}
+                    : `此后端要求外部 32.768 kHz 晶振，请选 LSE` }}
                 </span>
               </div>
             </div>
@@ -619,50 +570,58 @@ function onGenerate() {
               <div class="ps-label">MAC 来源</div>
               <div class="ps-value ps-ble-value">
                 <el-select
-                  :model-value="store.ble.macSource"
+                  v-model="macSource"
                   size="small"
                   style="width: 190px"
-                  @change="setMacSource($event as BleConfig['macSource'])"
                 >
-                  <el-option v-for="opt in bleMacSourceOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                  <el-option v-for="opt in macOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
                 </el-select>
-                <span class="ps-note">{{ bleMacSourceDesc }}</span>
-                <template v-if="store.ble.macSource === 'custom'">
+                <span class="ps-note">{{ macDesc }}</span>
+                <template v-if="macSource === 'custom'">
                   <el-input
-                    :model-value="store.ble.mac ?? ''"
+                    v-model="macDraft"
                     size="small"
                     style="width: 200px"
-                    placeholder="AA:BB:CC:DD:EE:FF"
-                    @blur="setCustomMac(macDraft)"
+                    placeholder="C2:11:22:33:44:55"
+                    aria-label="自定义 MAC"
+                    @blur="commitMac" @keyup.enter="commitMac"
                   />
-                  <span class="ps-note">6 段十六进制（人读序，生成 MacAddress::from_msb / ble::Config.mac_lsb）</span>
                 </template>
               </div>
             </div>
             <div v-if="store.ble.role === 'peripheral'" class="ps-row">
               <div class="ps-label">GATT UUID16</div>
               <div class="ps-value ps-ble-value">
-                <span class="ps-note">服务</span>
-                <el-input
-                  v-model="uuidDraft.serviceUuid16"
-                  size="small"
-                  style="width: 96px"
-                  @blur="setUuid('serviceUuid16', uuidDraft.serviceUuid16)"
-                />
-                <span class="ps-note">notify</span>
-                <el-input
-                  v-model="uuidDraft.notifyUuid16"
-                  size="small"
-                  style="width: 96px"
-                  @blur="setUuid('notifyUuid16', uuidDraft.notifyUuid16)"
-                />
-                <span class="ps-note">write</span>
-                <el-input
-                  v-model="uuidDraft.writeUuid16"
-                  size="small"
-                  style="width: 96px"
-                  @blur="setUuid('writeUuid16', uuidDraft.writeUuid16)"
-                />
+                <div class="ble-uuid-field">
+                  <span class="ps-note">服务</span>
+                  <el-input
+                    v-model="uuidDraft.serviceUuid16"
+                      aria-label="服务 UUID16"
+                    size="small"
+                    style="width: 96px"
+                    @blur="commitUuid('serviceUuid16')" @keyup.enter="commitUuid('serviceUuid16')"
+                  />
+                </div>
+                <div class="ble-uuid-field">
+                  <span class="ps-note">notify</span>
+                  <el-input
+                    v-model="uuidDraft.notifyUuid16"
+                      aria-label="Notify UUID16"
+                    size="small"
+                    style="width: 96px"
+                    @blur="commitUuid('notifyUuid16')" @keyup.enter="commitUuid('notifyUuid16')"
+                  />
+                </div>
+                <div class="ble-uuid-field">
+                  <span class="ps-note">write</span>
+                  <el-input
+                    v-model="uuidDraft.writeUuid16"
+                      aria-label="Write UUID16"
+                    size="small"
+                    style="width: 96px"
+                    @blur="commitUuid('writeUuid16')" @keyup.enter="commitUuid('writeUuid16')"
+                  />
+                </div>
               </div>
             </div>
             <div v-if="store.ble.role === 'observer'" class="ps-row">
@@ -737,6 +696,13 @@ function onGenerate() {
               </div>
             </div>
           </div>
+          <el-alert
+            v-if="exportMode === 'folder' && folderError"
+            type="error"
+            :closable="false"
+            :title="folderError"
+            show-icon
+          />
           <div class="ps-sub-title">生成前检查</div>
           <PreflightPanel :report="checkReport" />
           <el-checkbox v-if="checkReport.warnings.length > 0" v-model="warnAcknowledged" class="ps-main-check">
@@ -888,6 +854,11 @@ function onGenerate() {
 </template>
 
 <style scoped>
+.ble-uuid-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .project-settings {
   flex: 1;
   min-height: 0;

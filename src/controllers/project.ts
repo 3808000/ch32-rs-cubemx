@@ -17,7 +17,7 @@ import type {
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { getDeviceData } from '@/model/device'
 import { resolveHalBackend } from '@/model/halBackend'
-import { mergeClockConfig } from '@/model/clock'
+import { mergeClockConfig, presetToConfig } from '@/model/clock'
 import { checkConflicts } from '@/model/conflicts'
 import { HAL_REV } from '@/model/codegen/halRev'
 import { loadProject, saveProject } from '@/services/projectStorage'
@@ -360,6 +360,11 @@ export const useProjectStore = defineStore('project', {
       const next = { ...this.features, ...f }
       // D2 运行时互锁：BLE 协议栈使用 embassy_sync/异步执行器，开启 BLE 必须 embassy 运行时
       if (next.ble) next.embassy = true
+      if (f.ble && !this.features.ble && !this.clock) {
+        const { clock, peripherals } = this.deviceData
+        const preset = clock.presets.find((item) => item.id === peripherals.ble?.clockPreset)
+        if (preset) this.clock = presetToConfig(clock, preset, this.clockConfig)
+      }
       this.features = next
       this.markDirty()
     },

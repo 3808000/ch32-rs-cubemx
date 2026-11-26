@@ -76,6 +76,7 @@ export function useGenerationFlow() {
 
   // 导出方式（页内决议，对齐 CubeMX2 Destination）：zip=下载/原生保存；folder=写本地目录
   const exportMode = ref<'zip' | 'folder'>('zip')
+  const folderError = ref('')
   const folderTarget = ref<FolderExportTarget | null>(null)
   const canWriteFolder = supportsFolderExport()
   const folderHint = folderExportHint()
@@ -105,6 +106,7 @@ export function useGenerationFlow() {
 
   /** 页内选择导出目录（用户手势内调用）；成功后切到 folder 模式。 */
   async function pickFolder() {
+    folderError.value = ''
     if (!canWriteFolder) return
     try {
       const target = await pickExportFolder()
@@ -237,6 +239,7 @@ export function useGenerationFlow() {
 
   async function runExportFolder() {
     if (writingFolder.value || generating.value || !canWriteFolder) return
+    folderError.value = ''
     writingFolder.value = true
     try {
       // 页内已选目录优先；未选则在当前用户手势内补选
@@ -255,6 +258,7 @@ export function useGenerationFlow() {
       await writeFolder(target, prepared, inspection, undefined, startedAt)
     } catch (e) {
       if (e instanceof ExportBlockedError) {
+        folderError.value = e.message
         store.notify(`导出被阻止：${e.message}`, 'error')
         return
       }
@@ -315,6 +319,7 @@ export function useGenerationFlow() {
     writingFolder,
     exportMode,
     folderTarget,
+    folderError,
     canWriteFolder,
     folderHint,
     report,

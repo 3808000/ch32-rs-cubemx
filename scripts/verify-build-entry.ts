@@ -47,7 +47,8 @@ const isCh5xx = backend === 'ch5xx-hal'
 // --ble：wchble + Trouble 生成路径（M19 19.4）；角色/时钟约束由生成期错误给出。
 
 // ---- 按芯片数据自适应构造测试配置（不写死任何引脚名）----
-const ioPins = data.chip.pins.filter((p) => p.type === 'IO' && !p.special) // 排除 NRST/SWD/OSC 等特殊脚
+const bleConsole = ble ? data.peripherals.ble?.console : undefined
+const ioPins = data.chip.pins.filter((p) => p.type === 'IO' && !p.special && p.name !== bleConsole?.pin) // 排除 NRST/SWD/OSC 等特殊脚
 const used = new Set<string>()
 const pins: PinAssignment[] = []
 
@@ -66,7 +67,7 @@ if (btnPin) {
 }
 
 // USART：第一实例第一档 remap（引脚必须在芯片上且未被占用）
-const usart = data.peripherals.usart[0]
+const usart = data.peripherals.usart.find((item) => item.id !== bleConsole?.peripheral)
 const periState: ProjectConfig['peripherals'] = {}
 if (usart) {
   const r = usart.remaps.find((x) => {
@@ -116,7 +117,8 @@ if (spi) {
 // 自动配置跳过 I2C（产品侧 derive.ts 会对用户显式启用给出 REMAP_UNDEFINED 明确报错）。
 const i2cDmaReady = (id: string) =>
   !embassy || ['_TX', '_RX'].every((s) => (data.dma?.requests ?? []).some((r) => r.request === id + s))
-const i2c = data.peripherals.i2c[0]
+// CH5xx I2C 的已支持时钟档与 wchble 系统时钟档互斥。
+const i2c = ble && isCh5xx ? undefined : data.peripherals.i2c[0]
 if (i2c && i2cDmaReady(i2c.id)) {
   const r = i2c.remaps.find((x) => {
     const names = [x.scl, x.sda].filter(Boolean)
@@ -143,7 +145,8 @@ const i2cSafePreset =
         return mhz >= 15 && mhz <= 36
       })
     : undefined
-const firstPreset = i2cSafePreset ?? data.clock.presets[0]
+const blePreset = ble ? data.clock.presets.find((preset) => preset.id === data.peripherals.ble?.clockPreset) : undefined
+const firstPreset = blePreset ?? i2cSafePreset ?? data.clock.presets[0]
 const defaults = defaultClock(data.clock)
 const clock = firstPreset ? presetToConfig(data.clock, firstPreset, defaults) : defaults
 

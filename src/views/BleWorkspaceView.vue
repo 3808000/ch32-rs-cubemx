@@ -1,9 +1,12 @@
 <script setup lang="ts">
 // M19：BLE 单实例工作区。BLE 不是 AF 引脚外设，配置复用 store.ble / features.ble；
 // 实例、后端与资源占用来自 data/devices/<chip>/peripherals.json 的 ble 节。
-import { computed, reactive, ref, watch } from 'vue'
-import { ArrowLeft, Document, Setting } from '@element-plus/icons-vue'
+import { computed } from 'vue'
+import { Setting } from '@element-plus/icons-vue'
+import WorkspaceHeader from '@/components/peripherals/WorkspaceHeader.vue'
 import { useProjectStore } from '@/controllers/project'
+import { useBleFields } from '@/components/peripherals/useBleFields'
+import { applyClockPreset, matchPreset } from '@/model/clock'
 import { BLE_NAME_BUDGET } from '@/model/conflicts/rules/bleRules'
 import type { BleConfig } from '@/model/types'
 import StatusBadge from '@/components/common/StatusBadge.vue'
@@ -13,6 +16,18 @@ const props = defineProps<{ id: string }>()
 const store = useProjectStore()
 const cap = computed(() => store.deviceData.peripherals.ble)
 const active = computed(() => store.features.ble)
+const clockPreset = computed(() =>
+  store.deviceData.clock.presets.find((preset) => preset.id === cap.value?.clockPreset),
+)
+const clockReady = computed(() =>
+  matchPreset(store.deviceData.clock, store.clockConfig)?.id === clockPreset.value?.id,
+)
+function applyBleClock() {
+  if (!clockPreset.value) return
+  const spec = store.deviceData.clock
+  store.setClock(applyClockPreset(spec, store.clockConfig, clockPreset.value))
+  if (!clockReady.value) store.notify('请在时钟树解锁相关节点后再应用 BLE 时钟预设', 'warning')
+}
 
 /** GAP 设备名硬上限（GAP_DEVICE_NAME_LEN / 模板 BLE_NAME_MAX_BYTES）。 */
 const BLE_GAP_NAME_MAX = 248
@@ -41,12 +56,7 @@ const roleDesc = computed(() => roleOptions.value.find((o) => o.value === store.
 const backends = computed(() => cap.value?.backends ?? [])
 const backend = computed(() => store.ble.backend ?? 'wchble')
 
-const macOptions: { value: BleConfig['macSource']; label: string; desc: string }[] = [
-  { value: 'factory', label: '出厂 MAC（推荐）', desc: '读取 ISP ROM 中的唯一地址' },
-  { value: 'default', label: 'HAL 固定值', desc: '11:22:33:44:55:66（仅调试）' },
-  { value: 'custom', label: '自定义', desc: '按人读序生成 MacAddress::from_msb' },
-]
-const macDesc = computed(() => macOptions.find((o) => o.value === store.ble.macSource)?.desc ?? '')
+const { macOptions, macSource, macDesc, macDraft, uuidDraft, commitMac, commitUuid } = useBleFields()
 
 const docUrl = computed(() => store.deviceData.chip.docUrl || 'https://www.wch.cn/')
 
@@ -78,78 +88,28 @@ function setScanMs(v: number | undefined) {
 function setActiveScan(v: boolean) {
   store.setBle({ activeScan: v })
 }
-function setMacSource(source: BleConfig['macSource']) {
-  store.setBle({ macSource: source })
-}
-function setCustomMac(mac: string) {
-  store.setBle({ mac: mac })
-}
 function setClock32k(v: 'lse' | 'lsi') {
   store.setBle({ clock32k: v })
 }
 
-/** el-input 只给 :model-value 时每次按键会被 prop 重置：用本地草稿承接输入，change 时提交。 */
-const uuidDraft = reactive({
-  serviceUuid16: '',
-  notifyUuid16: '',
-  writeUuid16: '',
-})
-const macDraft = ref('')
-function syncDrafts() {
-  uuidDraft.serviceUuid16 = fmtUuid(store.ble.serviceUuid16)
-  uuidDraft.notifyUuid16 = fmtUuid(store.ble.notifyUuid16)
-  uuidDraft.writeUuid16 = fmtUuid(store.ble.writeUuid16)
-  macDraft.value = store.ble.mac ?? ''
-}
-watch(
-  () => [
-    store.ble.serviceUuid16,
-    store.ble.notifyUuid16,
-    store.ble.writeUuid16,
-    store.ble.mac,
-  ],
-  syncDrafts,
-)
-syncDrafts()
-
-/** UUID16 显示为 0xFFE0；解析接受带/不带 0x 前缀的十六进制。 */
-function fmtUuid(n: number): string {
-  return `0x${(n & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`
-}
-function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: string) {
-  const n = Number.parseInt(String(text).trim().replace(/^0x/i, ''), 16)
-  if (!Number.isInteger(n) || n < 0 || n > 0xffff) {
-    store.notify(`UUID16 非法：${text}（需 0x0000–0xFFFF）`, 'warning')
-    return
-  }
-  store.setBle({ [field]: n } as Partial<BleConfig>)
-}
 </script>
 
 <template>
   <div class="ws-view ble-ws">
-    <div class="ws-head">
-      <div class="ws-head-left">
-        <button type="button" class="ws-back" @click="store.closePeripheral()">
-          <el-icon :size="13"><ArrowLeft /></el-icon>
-          Back to list
-        </button>
-        <div class="ws-title">
-          <div class="ws-category">{{ cap?.category ?? 'Wireless' }}</div>
-          <div class="ws-name">{{ props.id }}</div>
-        </div>
-        <StatusBadge :active="active" />
-        <el-tag size="small" type="info">片上外设 · 无 AF 引脚</el-tag>
-      </div>
-      <div class="ws-head-right">
-        <a class="doc-link" :href="docUrl" target="_blank" rel="noopener">
-          <el-icon :size="13"><Document /></el-icon> Open documentation
-        </a>
+    <WorkspaceHeader
+      :category="cap?.category ?? 'Wireless'"
+      :name="props.id"
+      :doc-url="docUrl"
+      @back="store.closePeripheral()"
+    >
+      <StatusBadge :active="active" />
+      <el-tag size="small" type="info">片上外设 · 无 AF 引脚</el-tag>
+      <template #actions>
         <el-button v-if="active" type="danger" plain size="small" @click="setEnabled(false)">
           Deactivate
         </el-button>
-      </div>
-    </div>
+      </template>
+    </WorkspaceHeader>
 
     <div v-if="!cap" class="ble-missing">
       <el-alert type="error" :closable="false" title="该芯片未声明 BLE 能力" />
@@ -221,7 +181,7 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
                 <span class="ble-note">
                   {{ (store.ble.clock32k ?? 'lse') === 'lse'
                     ? '缺省：32.768kHz 晶振；PA10/PA11 保留'
-                    : '无晶振板回退；LSI 校准未移植，连接稳定性未保证' }}
+                    : '此后端要求外部 32.768 kHz 晶振，请选 LSE' }}
                 </span>
               </div>
             </div>
@@ -229,33 +189,39 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
               <div class="ble-label">MAC 来源</div>
               <div class="ble-value">
                 <el-select
-                  :model-value="store.ble.macSource"
+                  v-model="macSource"
                   size="small"
                   style="width: 190px"
-                  @change="setMacSource($event as BleConfig['macSource'])"
                 >
                   <el-option v-for="opt in macOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
                 </el-select>
                 <span class="ble-note">{{ macDesc }}</span>
                 <el-input
-                  v-if="store.ble.macSource === 'custom'"
+                  v-if="macSource === 'custom'"
                   v-model="macDraft"
                   size="small"
                   style="width: 200px"
-                  placeholder="AA:BB:CC:DD:EE:FF"
-                  @blur="setCustomMac(macDraft)"
+                  placeholder="C2:11:22:33:44:55"
+                  aria-label="自定义 MAC"
+                  @blur="commitMac" @keyup.enter="commitMac"
                 />
               </div>
             </div>
             <div v-if="store.ble.role === 'peripheral'" class="ble-row">
               <div class="ble-label">GATT UUID16</div>
               <div class="ble-value">
-                <span class="ble-note">服务</span>
-                <el-input v-model="uuidDraft.serviceUuid16" size="small" style="width: 96px" @blur="setUuid('serviceUuid16', uuidDraft.serviceUuid16)" />
-                <span class="ble-note">notify</span>
-                <el-input v-model="uuidDraft.notifyUuid16" size="small" style="width: 96px" @blur="setUuid('notifyUuid16', uuidDraft.notifyUuid16)" />
-                <span class="ble-note">write</span>
-                <el-input v-model="uuidDraft.writeUuid16" size="small" style="width: 96px" @blur="setUuid('writeUuid16', uuidDraft.writeUuid16)" />
+                <div class="ble-uuid-field">
+                  <span class="ble-note">服务</span>
+                  <el-input v-model="uuidDraft.serviceUuid16" aria-label="服务 UUID16" size="small" style="width: 96px" @blur="commitUuid('serviceUuid16')" @keyup.enter="commitUuid('serviceUuid16')" />
+                </div>
+                <div class="ble-uuid-field">
+                  <span class="ble-note">notify</span>
+                  <el-input v-model="uuidDraft.notifyUuid16" aria-label="Notify UUID16" size="small" style="width: 96px" @blur="commitUuid('notifyUuid16')" @keyup.enter="commitUuid('notifyUuid16')" />
+                </div>
+                <div class="ble-uuid-field">
+                  <span class="ble-note">write</span>
+                  <el-input v-model="uuidDraft.writeUuid16" aria-label="Write UUID16" size="small" style="width: 96px" @blur="commitUuid('writeUuid16')" @keyup.enter="commitUuid('writeUuid16')" />
+                </div>
               </div>
             </div>
             <div v-if="store.ble.role === 'observer'" class="ble-row">
@@ -312,11 +278,24 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
                 <span class="ble-note">协议栈内部占用，不对应用户 TMR 外设</span>
               </div>
             </div>
+            <div v-if="cap.console" class="ble-row">
+              <div class="ble-label">诊断控制台</div>
+              <div class="ble-value">
+                <code class="ble-res">{{ cap.console.peripheral }}</code>
+                <code class="ble-res">{{ cap.console.pin }}</code>
+                <span class="ble-note">BLE 启用时由控制台占用</span>
+              </div>
+            </div>
             <div class="ble-row">
               <div class="ble-label">前置条件</div>
               <div class="ble-value">
                 <el-tag v-if="cap.requires?.lse" size="small">LSE 32.768kHz</el-tag>
-                <el-tag v-if="cap.requires?.embassy" size="small">embassy 运行时</el-tag>
+                <el-tag v-if="clockPreset" size="small" :type="clockReady ? 'info' : 'warning'">
+                  {{ clockPreset.label }}
+                </el-tag>
+                <el-button v-if="clockPreset && !clockReady" size="small" @click="applyBleClock">
+                  应用 BLE 时钟预设
+                </el-button>
                 <span class="ble-note">PA10/PA11 保留给 LSE，禁止再分配</span>
               </div>
             </div>
@@ -337,7 +316,15 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
 </template>
 
 <style scoped>
+.ble-uuid-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .ble-ws {
+  flex: 1;
+  min-width: 0;
+  background: var(--mx-bg);
   display: flex;
   flex-direction: column;
   min-height: 0;

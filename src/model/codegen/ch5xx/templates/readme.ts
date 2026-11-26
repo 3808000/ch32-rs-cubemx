@@ -61,7 +61,7 @@ ch5xx-hal 的时钟树为内部/外部振荡器 → PLL（CH582：固定 480MHz 
 - HSE 32MHz 使用 \`Sys::Divided(div)\`，Fsys 须落在 2–10 MHz 或 15–80 MHz。CK32K 为显示源，选为 SYSCLK 时导出报 \`CLOCK_PRESET_UNAVAILABLE\`。
 <% if (ble) { -%>
 
-BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → \`generated::board::init_with_rcc(hal::rcc::Config::PLL_80MHZ)\` 在 \`hal::init\` 之后上电外部 32.768 kHz 晶振（\`ck32k_config\`）。LSI 档未验证，导出会被 \`BLE_CLOCK_UNSUPPORTED\` 阻止。
+BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → \`generated::board::init_with_rcc(generated::clock::config())\` 在 \`hal::init\` 之后上电外部 32.768 kHz 晶振（\`ck32k_config\`）。导出要求时钟树选用 80 MHz 预设和 BLE 32K 时钟源 LSE。UART1／PA9 留给诊断控制台。
 <% } -%>
 
 ## 外设 API（ch5xx-hal）

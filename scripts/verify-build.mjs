@@ -102,7 +102,13 @@ for (const chip of chips) {
   const entryArgs = [path.join(root, 'node_modules/vite-node/vite-node.mjs'), path.join(root, 'scripts/verify-build-entry.ts'), '--chip', chip, '--out', tmp, '--hal-backend', backend]
   if (process.argv.includes('--clock-matrix')) entryArgs.push('--clock-matrix')
   if (embassy) entryArgs.push('--embassy')
-  if (ble) entryArgs.push('--ble', '--clock32k', clock32k)
+  if (ble) {
+    entryArgs.push('--ble', '--clock32k', clock32k)
+    for (const flag of ['--ble-name', '--ble-mac', '--ble-service', '--ble-notify', '--ble-write']) {
+      const value = argOf(flag, '')
+      if (value) entryArgs.push(flag, value)
+    }
+  }
   const gen = spawnSync(process.execPath, entryArgs, { cwd: root, env: chipEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   process.stdout.write(gen.stdout ?? '')
   if (gen.status !== 0) {

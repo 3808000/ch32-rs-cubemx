@@ -330,12 +330,32 @@ function readManifestFromDisk(disk: DiskSnapshot): ExportManifest | null {
   return parseManifest(decodeText(disk[MANIFEST_PATH]))
 }
 
+/** 现有入口由用户维护。切换 BLE 运行时前，先让入口适配目标配置。 */
+function checkBleEntrypoint(prepared: PreparedExport, disk: DiskSnapshot): void {
+  const existing = disk['src/main.rs']
+  if (existing === undefined) return
+  const main = decodeText(existing).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+  const usesBle = /\bgenerated\s*::\s*(?:ble\b|\{[^}]*\bble\b)/.test(main)
+  const wantsBle = prepared.config.features.ble === true
+  const cargo = disk['Cargo.toml']
+  const hadBle = cargo !== undefined && decodeText(cargo).includes('vendor/wchble')
+  if (!wantsBle && (!hadBle || !usesBle)) return
+  if (wantsBle && usesBle && /\bble\s*::\s*start\s*\(/.test(main)) return
+  if (wantsBle && hadBle && !/\bgenerated\s*::\s*init\s*\(/.test(main)) return
+  const operation = wantsBle ? '启用' : '停用'
+  throw new ExportBlockedError(
+    `当前目录的 src/main.rs 需要迁移后才能${operation} BLE。请用当前配置导出含入口骨架的 ZIP，` +
+    '参考其中的 src/main.rs 调整现有入口并保留应用代码，然后重新生成到此目录。',
+  )
+}
+
 async function inspectPrepared(
   prepared: PreparedExport,
   disk: DiskSnapshot,
   readable: boolean,
   groupDefaults?: GroupDefaults,
 ): Promise<FolderExportInspection> {
+  checkBleEntrypoint(prepared, disk)
   const manifest = readManifestFromDisk(disk)
   const plan = await buildExportPlan(flatten(prepared), manifest, disk, groupDefaults)
   return {
@@ -390,6 +410,7 @@ export async function planFolderExecution(
   resolutions: ConflictResolutions | undefined,
   groupDefaults?: GroupDefaults,
 ): Promise<FolderPlanExecution> {
+  checkBleEntrypoint(prepared, disk)
   const inputs = flatten(prepared)
   const inputByPath = new Map(inputs.map((e) => [normalizeRelPath(e.path), e]))
   const diskByPath = new Map(Object.entries(disk).map(([p, d]) => [normalizeRelPath(p), d]))
@@ -464,8 +485,12 @@ export async function planFolderExecution(
       // vendor：已存在默认保留本地内容（update 动作不受类别级策略影响）
       mode = explicit ?? 'skip'
     } else if (group === 'project_file') {
-      // 已存在默认不覆盖；Cargo.toml 默认走标记区合并
-      mode = isCargoToml(path) ? (explicit ?? 'base-merge') : (explicit ?? 'skip')
+      // 清单证明配置回读文件未被手改，可以同步这一轮的配置。
+      if (path === 'cube.json' || (path === '.cargo/config.toml' && prepared.config.features.ble)) {
+        mode = explicit ?? 'overwrite'
+      } else {
+        mode = explicit ?? (isCargoToml(path) ? 'base-merge' : 'skip')
+      }
     } else {
       // generated：update 默认可安全覆盖（manifest 证明用户没改过）
       mode = explicit ?? 'overwrite'
@@ -545,12 +570,14 @@ function createFolderTarget(root: string, io: FolderIo): FolderExportTarget {
   return {
     root,
     inspect: async (prepared, options) => {
+      let disk: DiskSnapshot
       try {
-        return await inspectPrepared(prepared, await io.read(), true, options?.groupDefaults)
+        disk = await io.read()
       } catch {
-        // 读不了目录：退化为全量创建，避免阻断导出
-        return await inspectPrepared(prepared, {}, false, options?.groupDefaults)
+        // 读取失败时沿用通用目录导出的全量创建行为。
+        return inspectPrepared(prepared, {}, false, options?.groupDefaults)
       }
+      return inspectPrepared(prepared, disk, true, options?.groupDefaults)
     },
     write: async (prepared, options) => {
       let disk = options?.disk

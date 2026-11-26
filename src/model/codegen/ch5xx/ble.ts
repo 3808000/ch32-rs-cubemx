@@ -2,7 +2,7 @@
 // 只做纯计算与渲染：从 BleConfig 得到广播数据、静态随机地址、GATT UUID 与间隔，
 // 渲染 src/generated/{ble,board,diag}.rs。校验失败返回 error（阻止导出）。
 import type { Conflict, GeneratedFile, ProjectConfig } from '@/model/types'
-import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
+import { DEFAULT_BLE_CONFIG, DEFAULT_WCHBLE_ADDRESS } from '@/model/types/project'
 import { render } from '../render'
 import { BLE_BOARD_RS_TPL, BLE_DIAG_RS_TPL, BLE_RS_TPL } from './templates/bleRs'
 
@@ -15,10 +15,6 @@ export const WCHBLE_MTU = 64
 export const WCHBLE_VALUE_MAX = WCHBLE_MTU - 3
 /** GAP(0x1800: 名称) + GATT(0x1801) + 服务 + notify + write + 两个 CCCD。 */
 const ATTRIBUTE_COUNT = 12
-/** 首版板级基线固定 80 MHz；LSE 为 32K 低频域来源。 */
-const WCHBLE_RCC = 'PLL_80MHZ'
-/** 未指定自定义 MAC 时的静态随机地址（与 19.3 验收示例一致，仅作缺省）。 */
-const DEFAULT_ADDRESS_MSB = 'C1:FF:EE:58:02:03'
 
 export interface BlePlan {
   name: string
@@ -33,7 +29,6 @@ export interface BlePlan {
   mtu: number
   valueMax: number
   attributeCount: number
-  rcc: string
   notes: string[]
 }
 
@@ -92,12 +87,8 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
     address = parsed
   } else {
     // wchble 不读取 ISP ROM 的出厂 MAC；缺省用固定静态随机地址，并诚实标注。
-    address = parseMac(DEFAULT_ADDRESS_MSB)!
-    notes.push(
-      ble.macSource === 'factory'
-        ? `wchble 首版不读取出厂 MAC（ISP ROM），已使用固定静态随机地址 ${DEFAULT_ADDRESS_MSB}；如需指定地址请选「自定义」`
-        : `MAC 来源为 HAL 固定值，已使用 ${DEFAULT_ADDRESS_MSB}`,
-    )
+    address = parseMac(DEFAULT_WCHBLE_ADDRESS)!
+    notes.push(`已使用固定测试地址 ${DEFAULT_WCHBLE_ADDRESS}，多板运行请为每板设置自定义地址`)
   }
 
   const intervalMs = Math.min(10240, Math.max(20, Math.round(ble.advIntervalMs)))
@@ -115,7 +106,6 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
       mtu: WCHBLE_MTU,
       valueMax: WCHBLE_VALUE_MAX,
       attributeCount: ATTRIBUTE_COUNT,
-      rcc: WCHBLE_RCC,
       notes,
     },
   }

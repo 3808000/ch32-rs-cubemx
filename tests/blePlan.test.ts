@@ -51,7 +51,7 @@ describe('planBle：广播与地址', () => {
     expect(custom.plan!.address).toEqual([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa])
     const factory = planBle(config({}, { macSource: 'factory' }))
     expect(factory.plan!.address).toEqual([0x03, 0x02, 0x58, 0xee, 0xff, 0xc1])
-    expect(factory.plan!.notes.join(' ')).toContain('出厂 MAC')
+    expect(factory.plan!.notes.join(' ')).toContain('固定测试地址 C1:FF:EE:58:02:03')
   })
 
   it('非法自定义 MAC → 错误', () => {

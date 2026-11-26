@@ -30,7 +30,7 @@ use wchble::rf::txrx::{DmaBuf, MAX_PDU, RX_DMA_MIN};
 use wchble::rf::{new_radio_with_dma, LinkRadio, Radio};
 use wchble::time::InstantUs;
 
-use crate::generated::{board, diag};
+use crate::generated::{self, board, clock, diag};
 
 // ---- 工程配置（来自 cube.json 的 ble 节）----
 pub const DEVICE_NAME: &str = "<%- name %>";
@@ -511,8 +511,9 @@ fn run_host(
 
 /// 生成入口：板级初始化（80 MHz + 外部 32.768 kHz）+ 射频/链路 + Host。
 pub fn start() -> ! {
-    let (bootstrap, mut serial) =
-        board::init_with_rcc(ch5xx_hal::rcc::Config::PLL_80MHZ);
+    let (bootstrap, peripherals) = board::init_with_rcc(clock::config());
+    let mut generated = generated::init(peripherals);
+    let serial = &mut generated.ble_console;
     diag::init();
     paint_stack();
     let result = (|| {
@@ -523,7 +524,7 @@ pub fn start() -> ! {
         diag::event(0x01, core::mem::size_of::<SoftRunner>() as u32);
         soft.set_random_addr(ADDRESS);
         soft.set_le_features(FEATURES);
-        run_host(&mut radio, soft, &clock, &mut serial)
+        run_host(&mut radio, soft, &clock, serial)
     })();
     match result {
         Ok(()) => writeln!(serial, "GATT stopped\\r").unwrap(),
@@ -545,7 +546,7 @@ use core::cell::Cell;
 use ch5xx_hal as hal;
 use hal::mode::Blocking;
 use hal::pac;
-use hal::peripherals::UART1;
+use hal::peripherals::{PA9, UART1};
 use hal::uart::{Config, UartTx};
 use wchble::time::{ExtendingTicks, InstantUs, TickRate};
 
@@ -594,10 +595,13 @@ fn with_safe_access(f: impl FnOnce()) {
     });
 }
 
-/// 板级初始化：ch5xx-hal + UART1(PA9,115200) + 外部 32.768 kHz 晶振上电。
-pub fn init_with_rcc(rcc: hal::rcc::Config) -> (BootstrapClock, Console) {
+pub fn console(uart: hal::Peri<'static, UART1>, pin: hal::Peri<'static, PA9>) -> Console {
+    UartTx::new_blocking::<0>(uart, pin, Config::new(115_200)).unwrap()
+}
+
+/// 板级初始化后把 HAL 外设交给生成区，BLE 与普通外设共享一次初始化。
+pub fn init_with_rcc(rcc: hal::rcc::Config) -> (BootstrapClock, hal::Peripherals) {
     let p = hal::init(hal::Config { rcc });
-    let serial = UartTx::new_blocking::<0>(p.UART1, p.PA9, Config::new(115_200)).unwrap();
     let clock = BootstrapClock::start();
 
     with_safe_access(|| pac::SYS.ck32k_config().modify(|w| w.set_clk_xt32k_pon(true)));
@@ -605,7 +609,7 @@ pub fn init_with_rcc(rcc: hal::rcc::Config) -> (BootstrapClock, Console) {
     with_safe_access(|| pac::SYS.ck32k_config().modify(|w| w.set_clk_osc32k_xt(true)));
     clock.delay_us(1_000);
 
-    (clock, serial)
+    (clock, p)
 }
 `
 

@@ -39,6 +39,7 @@ function conflictTarget(c: Conflict): PreflightTarget {
   if (c.peripheral) {
     return { view: 'peripherals', peripheral: c.peripheral, ...(c.pins?.[0] ? { pin: c.pins[0] } : {}) }
   }
+  if (c.code === 'BLE_SYSCLK_UNSUPPORTED') return { view: 'clock', node: 'SYSCLK' }
   if (c.pins?.[0]) return { view: 'pinout', pin: c.pins[0] }
   // DMA 通道冲突无引脚/外设上下文，打开 Peripherals（NVIC/DMA 面板所在视图）
   if (c.code === 'DMA_CHANNEL_CONFLICT') return { view: 'peripherals' }

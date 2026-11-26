@@ -215,6 +215,12 @@ function validateDevice(dir) {
       }
     if (!Array.isArray(ble.interrupts) || ble.interrupts.length === 0) err('peripherals.json', 'ble.interrupts 必须是非空数组')
     else for (const irq of ble.interrupts) if (!irqNames.has(irq)) err('peripherals.json', `ble 中断 ${irq} 不在 interrupts.json`)
+    if (ble.clockPreset !== undefined && !clock.presets.some((preset) => preset.id === ble.clockPreset)) {
+      err('peripherals.json', `ble.clockPreset ${ble.clockPreset} 不在 clock.json 的预设中`)
+    }
+    if (ble.console && (!ids.has(ble.console.peripheral) || !pinByName.has(ble.console.pin))) {
+      err('peripherals.json', 'ble.console 必须引用已有串口与引脚')
+    }
     if (ble.requires !== undefined) {
       if (typeof ble.requires !== 'object') err('peripherals.json', 'ble.requires 必须是对象')
       else for (const [k, v] of Object.entries(ble.requires)) if (typeof v !== 'boolean') err('peripherals.json', `ble.requires.${k} 必须是布尔`)

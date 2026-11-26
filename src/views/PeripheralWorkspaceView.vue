@@ -2,7 +2,7 @@
 // 外设单实例工作区（M2.2/M2.3）：页头 + 未激活模式选择/Activate + 已激活配置主体。
 // 配置主体复用 PeripheralConfigCard（workspace 模式隐藏卡片头），激活/停用通过其 defineExpose 调用。
 import { computed, ref } from 'vue'
-import { ArrowLeft, Document } from '@element-plus/icons-vue'
+import WorkspaceHeader from '@/components/peripherals/WorkspaceHeader.vue'
 import { useProjectStore } from '@/controllers/project'
 import { categoryOfPeripheral } from '@/model/device'
 import { derivePeripheralUsage } from '@/model/peripherals'
@@ -119,30 +119,17 @@ async function confirmDeactivate() {
   <BleWorkspaceView v-if="isBle" :id="id" />
   <div v-else class="ws-view">
     <!-- 页头：返回 + 分类/名称 + 状态 + mode + 文档 + Deactivate -->
-    <div class="ws-head">
-      <div class="ws-head-left">
-        <button type="button" class="ws-back" @click="store.closePeripheral()">
-          <el-icon :size="13"><ArrowLeft /></el-icon>
-          Back to list
-        </button>
-        <div class="ws-title">
-          <div class="ws-category">{{ categoryLabel }}</div>
-          <div class="ws-name">{{ id }}</div>
-        </div>
-        <StatusBadge v-if="instance" :active="active" />
-        <StatusBadge v-else :active="false" inactive-text="Display" />
-        <span v-if="active && currentMode" class="ws-mode-chip">Mode: {{ currentMode.label }}</span>
-        <el-tag v-if="active && modeBlocked" size="small" type="warning">代码生成待支持</el-tag>
-      </div>
-      <div class="ws-head-right">
-        <a class="doc-link" :href="docUrl" target="_blank" rel="noopener">
-          <el-icon :size="13"><Document /></el-icon> Open documentation
-        </a>
+    <WorkspaceHeader :category="categoryLabel" :name="id" :doc-url="docUrl" @back="store.closePeripheral()">
+      <StatusBadge v-if="instance" :active="active" />
+      <StatusBadge v-else :active="false" inactive-text="Display" />
+      <span v-if="active && currentMode" class="ws-mode-chip">Mode: {{ currentMode.label }}</span>
+      <el-tag v-if="active && modeBlocked" size="small" type="warning">代码生成待支持</el-tag>
+      <template #actions>
         <el-button v-if="instance && active" type="danger" plain size="small" @click="requestDeactivate">
           Deactivate
         </el-button>
-      </div>
-    </div>
+      </template>
+    </WorkspaceHeader>
 
     <div class="ws-body">
       <template v-if="instance">
@@ -217,57 +204,6 @@ async function confirmDeactivate() {
   min-height: 0;
   background: var(--mx-bg);
 }
-.ws-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px 10px;
-  border-bottom: 1px solid var(--mx-border);
-  background: var(--mx-surface);
-}
-.ws-head-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.ws-head-right {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-shrink: 0;
-}
-.ws-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  color: var(--mx-text-secondary);
-  font-size: var(--mx-fz-label);
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 6px;
-}
-.ws-back:hover {
-  background: var(--mx-accent-soft);
-  color: var(--mx-accent);
-}
-.ws-title {
-  min-width: 0;
-}
-.ws-category {
-  font-size: 11px;
-  color: var(--mx-text-muted);
-  line-height: 1.2;
-}
-.ws-name {
-  font-size: var(--mx-fz-page-title);
-  font-weight: 600;
-  color: var(--mx-text);
-  line-height: 1.3;
-}
 .ws-mode-chip {
   font-size: 11px;
   font-weight: 600;
@@ -275,17 +211,6 @@ async function confirmDeactivate() {
   background: var(--mx-accent-soft);
   border-radius: 10px;
   padding: 4px 10px;
-}
-.doc-link {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--mx-fz-label);
-  color: var(--mx-accent);
-  text-decoration: none;
-}
-.doc-link:hover {
-  text-decoration: underline;
 }
 .ws-body {
   flex: 1;

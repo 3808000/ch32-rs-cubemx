@@ -1,7 +1,7 @@
 // src/main.rs（用户区，仅首次生成；blocking / embassy 两种入口）
 // ch5xx 差异（D4）：
 // - embassy 档用 #[embassy_executor::main(entry = "qingke_rt::entry")]，**无** hal::embassy::init（hal::init 内部完成）；
-// - BLE shim 已归档：不再生成 BLE busy-poll 入口。
+// - BLE 入口委托生成区初始化外设与 wchble。
 export const MAIN_RS_TPL = `// 由 ch32-rs-CubeMX 生成 —— 本文件为用户区，重新导出不会覆盖
 #![no_std]
 #![no_main]
@@ -10,10 +10,7 @@ export const MAIN_RS_TPL = `// 由 ch32-rs-CubeMX 生成 —— 本文件为用�
 #![feature(impl_trait_in_assoc_type)]
 <% } -%>
 
-<% if (ble) { -%>
-// BLE 档：panic handler 与启动接线都在生成区（src/generated/ble.rs）。
-use ch5xx_hal as hal;
-<% } else { -%>
+<% if (!ble) { -%>
 use {ch5xx_hal as hal, panic_halt as _};
 <% } -%>
 

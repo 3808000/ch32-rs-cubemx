@@ -117,6 +117,8 @@
     "interrupts": ["BLEB", "BLEL"],
     "timers": ["TMR0", "TMR1", "TMR2"],
     "requires": { "lse": true, "embassy": true },
+    "clockPreset": "80MHZ_PLL",
+    "console": { "peripheral": "UART1", "pin": "PA9" },
     "notes": "CH582/583 片上 BLE：无 AF 引脚；32K 低频域独立，LSE 为连接稳定性缺省。"
   }
 }

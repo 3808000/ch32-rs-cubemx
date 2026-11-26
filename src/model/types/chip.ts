@@ -193,6 +193,9 @@ export interface BleCapability {
   dma?: string[]
   /** 运行前置条件 */
   requires?: { lse?: boolean; embassy?: boolean }
+  /** 已验证的系统时钟预设与板级诊断串口。 */
+  clockPreset?: string
+  console?: { peripheral: string; pin: string }
   notes?: string
 }
 
