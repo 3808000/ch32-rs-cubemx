@@ -8,7 +8,7 @@ export const README_TPL = `# <%- projectName %>
 > 本工程使用 **nightly + rust-src** 与 \`[unstable] build-std = ["core"]\`（与上游 ch582 示例一致），并生成 \`build.rs\` 发出 \`-Tlink.x\`；\`memory.x\` 由 HAL 的 \`memory-x\` feature 经 metapac 提供。
 <% if (ble) { -%>
 >
-> 本工程**启用 BLE**：WCH 的预编译协议栈由工程内嵌的 **ch5xx-ble** shim（\`vendor/ch5xx-ble\`）包装；ch5xx-hal 本身不提供 BLE。
+> 本工程**启用 BLE**：协议栈为 **wchble**（RF/LL/软 HCI）+ **Trouble Host**（GAP/L2CAP/ATT/GATT），**不链接任何 WCH BLE 二进制**；两个依赖由导出层内嵌到 \`vendor/wchble\` 与 \`vendor/trouble-host\`。
 <% } -%>
 
 ## 工程概览
@@ -17,12 +17,12 @@ export const README_TPL = `# <%- projectName %>
 |---|---|
 | 芯片 | <%- chip %>（<%- chipPackage %>） |
 | HAL 后端 | ch5xx-hal @ <%- halRev %> |
-| 运行时 | <%- ble ? 'BLE busy-poll（shim TMOS 主循环；不启 hal embassy/time-driver）' : embassy ? 'embassy（time-driver-tmr0）' : 'blocking（阻塞）' %> |
+| 运行时 | <%- ble ? 'BLE 协作式轮询（wchble + Trouble；不启 hal embassy/time-driver）' : embassy ? 'embassy（time-driver-tmr0）' : 'blocking（阻塞）' %> |
 | 工具链 | nightly + rust-src（build-std=core） |
 | 目标 triple | <%- target %> |
 | 时钟 | <%- clockSummary %> |
 <% if (ble) { -%>
-| BLE | 启用（ch5xx-ble shim，busy-poll；32K 低频域 <%- clock32k %>） |
+| BLE | 启用（wchble + Trouble，单连接 Peripheral；外部 32.768 kHz <%- clock32k %>） |
 <% } -%>
 | HAL 源码 | <%- vendorHal ? 'vendor/ch5xx-hal（path 依赖，可跳转阅读）' : 'git + 锁定 rev' %> |
 
@@ -36,7 +36,8 @@ export const README_TPL = `# <%- projectName %>
 - \`vendor/ch5xx-data/\`：ch5xx-hal 的 build.rs 所需芯片 YAML（兄弟目录 \`../ch5xx-data\`，**不可删**）
 <% } -%>
 <% if (ble) { -%>
-- \`vendor/ch5xx-ble/\`：BLE shim（含 \`vendor/*.a\` 预编译 blob），由导出层写入
+- \`vendor/wchble/\`：wchble 源码（RF/LL/软 HCI）
+- \`vendor/trouble-host/\`、\`vendor/host-macros/\`：Trouble Host 源码与宏 crate
 <% } -%>
 
 ## 配置回读（cube.json）
@@ -60,7 +61,7 @@ ch5xx-hal 的时钟树为内部/外部振荡器 → PLL（CH582：固定 480MHz 
 - HSE 32MHz 使用 \`Sys::Divided(div)\`，Fsys 须落在 2–10 MHz 或 15–80 MHz。CK32K 为显示源，选为 SYSCLK 时导出报 \`CLOCK_PRESET_UNAVAILABLE\`。
 <% if (ble) { -%>
 
-BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → main.rs 在 \`hal::init\` 之后、\`generated::ble::run()\` 之前调用 \`ch5xx_ble::<%- clock32k === 'lse' ? 'enable_lse()' : 'set_clock32k_lsi()' %>\`（shim 逐字移植 legacy sysctl 的 32K 寄存器序列）。lsi 回退的 LSI 校准未移植，连接稳定性未保证。
+BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → \`generated::board::init_with_rcc(hal::rcc::Config::PLL_80MHZ)\` 在 \`hal::init\` 之后上电外部 32.768 kHz 晶振（\`ck32k_config\`）。LSI 档未验证，导出会被 \`BLE_CLOCK_UNSUPPORTED\` 阻止。
 <% } -%>
 
 ## 外设 API（ch5xx-hal）
@@ -75,11 +76,11 @@ BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → main.rs 在 \`hal::init\` �
 ## 运行时与能力边界
 
 <% if (ble) { -%>
-- BLE 档为 **busy-poll**：不启用 ch5xx-hal 的 \`embassy\`/\`time-driver-*\` feature，不初始化 embassy 执行器；协议栈由 \`generated::ble::run()\` 的 \`loop { TMOS_SystemProcess(); … }\` 推进（连续轮询、无 delay）。
-- 事件单订阅者（\`ch5xx_ble::EventSubscriber\`），取到即 drop；共享状态用 \`static mut\` + \`critical_section\`（不用原子）。
-- notify 周期以 \`ch5xx_ble::systick_hz()\` 为准（不再假设 hclk/8）。
-- 无 SNV（绑定不落 flash）、MTU 23（单包 20 字节）、TX 6dBm；PA 控制本期未移植（RF 为芯片缺省）。
-- **BLE 依赖 shim crate**：\`ch5xx-ble\` 链接 WCH 的 \`LIBCH58xBLE.a\` / \`libISP583.a\`；出厂 MAC 通过 ROM 命令直接读取（shim 未导出 ISP 包装）。
+- BLE 档为 **协作式轮询**：不启用 ch5xx-hal 的 \`embassy\`/\`time-driver-*\` feature，不初始化 embassy 执行器；wchble 的 \`SoftRunner::pump_once\` 与 Trouble future 在射频空闲窗口里推进。
+- ATT MTU **64**（Trouble 包池 68 = 64 + 4 字节 L2CAP 头，见 \`.cargo/config.toml\` 的 \`TROUBLE_HOST_DEFAULT_PACKET_POOL_*\`）；单包特征值上限 61 字节。
+- 连接/监督参数由对端决定；链路引擎为单连接 Peripheral，仅 LE 1M legacy 广播。
+- 地址：\`macSource=custom\` 时按人读序写入静态随机地址；出厂 MAC 未被 wchble 读取，缺省回落固定地址（导出报告里有说明）。
+- 绑定信息仅 RAM（无 SNV），复位后需重新配对；首版未接 SMP 配对流程。
 <% } else if (embassy) { -%>
 - embassy 档：\`embassy-executor 0.10\` + \`embassy-time 0.5.1\`（tick 1MHz）+ \`time-driver-tmr0\`；main 使用 \`#[embassy_executor::main(entry = "qingke_rt::entry")]\`，\`hal::init\` 内部完成时间驱动初始化（**无** \`hal::embassy::init\`）。
 - UART/SPI/I2C/ADC 仍有阻塞驱动；SPI/I2C/UART 提供 async 变体（HAL 支持），生成器本期只生成阻塞初始化。
@@ -96,7 +97,7 @@ BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → main.rs 在 \`hal::init\` �
 - **UART 波特率**：DL=round(Fsys/(8·baud))；DL 为 0/超 65535 或误差 >2% → 生成期 \`BAUDRATE_UNREPRESENTABLE\`。
 - **I2C 时钟**：Fsys 必须 2..36MHz、SCL ≤400kHz → \`I2C_CLOCK_OUT_OF_RANGE\`。
 - **debugPrint / SDI 打印**：仅 CH32V 系，ch5xx 后端忽略该设置。
-- **ADC 内部通道（Temperature/Vbat）**：本期不生成；BLE 的温度回调由 shim 内部使用。
+- **ADC 内部通道（Temperature/Vbat）**：本期不生成；wchble 路径不使用 ADC。
 <% if (warnings.length > 0) { -%>
 
 ### 本次生成的提示

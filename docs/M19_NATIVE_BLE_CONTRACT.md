@@ -59,7 +59,7 @@
 - 依赖：`npm run vendor:ble` 生成 `public/vendor/{wchble,trouble-host}.zip`（wchble 88cca91 源码 + 原样清单；trouble host@3aa6fd2 + host-macros + build.rs）。浏览器 ZIP、目录导出与 `verify:build` CLI 使用同一份 zip 字节。
 - **判据（CLI 生成物）**：`npm run verify:build -- --chip CH582M --ble --ble-name cube-ble-582 --ble-mac C2:11:22:33:44:55 --ble-service 0x1234 --ble-notify 0x1235 --ble-write 0x1236` 在干净路径（/tmp）构建通过。ELF sha256 `9cc060e79963ed9aab99cbd4edac18bd0c37690f03dc53bda98303f7537a8c9c`；静态 SRAM 14,884 B（`.highcode` 6,068 + `.data` 12 + `.bss` 8,804），栈可用 17,884 B，diag 环实测最小 SP `0x200047d0`（峰值 14,384 B，余量约 3.5 KiB），单次 Host poll 最大 2,934 µs；符号表中无 `LIBCH58xBLE`/`ch5xx_ble`/`tmos`。
 - **实机（生成固件）**：烧录并校验后，以非默认设备名 `cube-ble-582`、地址 `C2:11:22:33:44:55`、服务 0x1234/notify 0x1235/write 0x1236 通过：MTU 64；61 B Write Request + 通知 + 逐字节回读；13 B Write Command + 通知 + 逐字节回读；取消订阅后静默；重连后 CCCD 归零。
-- **浏览器**：启用 BLE、保存后刷新重开（设备名保留）、代码预览、ZIP 导出 453 文件（`vendor/ch5xx-hal`、`ch5xx-data`、`wchble`、`trouble-host`、`host-macros`）并解压到 /tmp 构建通过（sha256 `fa3a66ea85648b198a0f31381832adce45a274c8a377c53b84587f5414baa257`）。BLE 关闭导出 15 文件、无 ble.rs，构建通过。
+- **浏览器**：启用 BLE、保存后刷新重开（设备名与 UUID 均保留）、代码预览（14 个文件，Cargo.toml 含 vendor/wchble 依赖）、ZIP 导出 453 文件（`vendor/ch5xx-hal`、`ch5xx-data`、`wchble`、`trouble-host`、`host-macros`）并解压到 /tmp 构建通过（sha256 `fa3a66ea85648b198a0f31381832adce45a274c8a377c53b84587f5414baa257`）。BLE 关闭导出：CLI 15 文件、浏览器 ZIP 337 文件，均无 ble.rs/board.rs/diag.rs 与 wchble 依赖，CLI 产物构建通过。
 - **拒绝路径**：`clock32k=lsi` → `BLE_CLOCK_UNSUPPORTED`；legacy ch58x-hal + BLE → `BLE_BACKEND_UNSUPPORTED`；broadcaster/observer → `BLE_ROLE_UNSUPPORTED`。
 - **剩余**：1800 s 空闲 ACL 复跑见下方记录；监督恢复沿用 19.2 的 bench 固件证据（同一链路引擎，生成固件未内置静默注入）。
 

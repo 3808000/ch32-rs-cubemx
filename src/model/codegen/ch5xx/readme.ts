@@ -28,7 +28,7 @@ const FILE_DESCS: Record<string, string> = {
   'src/generated/spi.rs': 'SPI0 初始化（全双工 + 软件 NSS）',
   'src/generated/i2c.rs': 'I2C 初始化（阻塞，peri→scl→sda）',
   'src/generated/adc.rs': 'ADC 初始化（通道 = GPIO 单例）',
-  'src/generated/ble.rs': 'BLE 协议栈脚手架（ch5xx-ble shim：ble::init + GATT/广播/扫描 + busy-poll TMOS 泵）',
+  'src/generated/ble.rs': 'BLE 启动与链路/HCI 泵 + Trouble GATT 服务端（wchble + Trouble）',
 }
 
 export function renderReadme(
