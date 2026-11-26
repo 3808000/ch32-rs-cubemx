@@ -15,7 +15,7 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Duration;
 use embassy_time_driver::Driver;
 use heapless::Vec;
-use portable_atomic::{AtomicU32, AtomicU64, Ordering};
+use portable_atomic::{AtomicU64, Ordering};
 use static_cell::StaticCell;
 use trouble_host::prelude::*;
 
@@ -71,40 +71,37 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 }
 
 static HOST_US: AtomicU64 = AtomicU64::new(0);
-static STACK_TOP: AtomicU32 = AtomicU32::new(0);
+const STACK_PAINT: u32 = 0xa5a5_a5a5;
 extern "C" {
     static _ebss: u8;
     static _stack_start: u8;
 }
 
-/// Paint the unused stack region so the first disconnect can report the
-/// high-water mark (the linker places the stack below \`_stack_start\`).
-fn paint_stack() {
-    let sp = diag::stack_pointer() as usize;
-    let bottom = core::ptr::addr_of!(_ebss) as usize + 16;
-    let top = (sp.saturating_sub(0x80)) & !3;
-    let mut address = bottom;
-    while address < top {
-        unsafe { (address as *mut u32).write_volatile(0xA5A5_A5A5) };
-        address += 4;
-    }
-    STACK_TOP.store(top as u32, Ordering::Relaxed);
+fn stack_bottom() -> usize {
+    (core::ptr::addr_of!(_ebss) as usize + 3) & !3
 }
 
-fn stack_used() -> usize {
-    let top = STACK_TOP.load(Ordering::Relaxed) as usize;
-    if top == 0 {
-        return 0;
-    }
-    let bottom = core::ptr::addr_of!(_ebss) as usize + 16;
-    let mut address = bottom;
+/// Paint the unused stack region, leaving space below the current frame.
+fn paint_stack() {
+    let mut address = stack_bottom();
+    let top = (diag::stack_pointer() as usize).saturating_sub(0x80) & !3;
     while address < top {
-        if unsafe { (address as *const u32).read_volatile() } != 0xA5A5_A5A5 {
-            return core::ptr::addr_of!(_stack_start) as usize - address;
+        unsafe { (address as *mut u32).write_volatile(STACK_PAINT) };
+        address += 4;
+    }
+}
+
+// The boundary between painted and touched words gives the high-water mark.
+fn stack_used() -> usize {
+    let top = core::ptr::addr_of!(_stack_start) as usize;
+    let mut address = stack_bottom();
+    while address < top {
+        if unsafe { (address as *const u32).read_volatile() } != STACK_PAINT {
+            break;
         }
         address += 4;
     }
-    core::ptr::addr_of!(_stack_start) as usize - top
+    top - address
 }
 
 struct HostClock;
@@ -327,6 +324,8 @@ fn advertise(
     Ok(None)
 }
 
+// Keep the LL session frame off the stack while polling the Host at startup.
+#[inline(never)]
 fn connected(
     radio: &mut Ch583Radio,
     soft: &mut SoftRunner,
