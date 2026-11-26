@@ -61,7 +61,8 @@
 - **实机（生成固件）**：烧录并校验后，以非默认设备名 `cube-ble-582`、地址 `C2:11:22:33:44:55`、服务 0x1234/notify 0x1235/write 0x1236 通过：MTU 64；61 B Write Request + 通知 + 逐字节回读；13 B Write Command + 通知 + 逐字节回读；取消订阅后静默；重连后 CCCD 归零。
 - **浏览器**：启用 BLE、保存后刷新重开（设备名与 UUID 均保留）、代码预览（14 个文件，Cargo.toml 含 vendor/wchble 依赖）、ZIP 导出 453 文件（`vendor/ch5xx-hal`、`ch5xx-data`、`wchble`、`trouble-host`、`host-macros`）并解压到 /tmp 构建通过（sha256 `fa3a66ea85648b198a0f31381832adce45a274c8a377c53b84587f5414baa257`）。BLE 关闭导出：CLI 15 文件、浏览器 ZIP 337 文件，均无 ble.rs/board.rs/diag.rs 与 wchble 依赖，CLI 产物构建通过。
 - **拒绝路径**：`clock32k=lsi` → `BLE_CLOCK_UNSUPPORTED`；legacy ch58x-hal + BLE → `BLE_BACKEND_UNSUPPORTED`；broadcaster/observer → `BLE_ROLE_UNSUPPORTED`。
-- **剩余**：1800 s 空闲 ACL 复跑见下方记录；监督恢复沿用 19.2 的 bench 固件证据（同一链路引擎，生成固件未内置静默注入）。
+- **19.2 判据复跑（生成固件）**：CLI 生成物（sha256 `9cc060e7…`，设备名 `cube-ble-582`、地址 `C2:11:22:33:44:55`）烧录后空闲 ACL **1800.18 s**（ATT 读取成功），宿主退出时板端 `disconnect=0x08`（监督超时）。监督恢复仍沿用 19.2 的 bench 固件证据（同一链路引擎；生成固件未内置静默注入）。
+- **浏览器产物实机**：把浏览器 ZIP 解压到 /tmp 构建（sha256 `a4b0781f…`）并烧录，以服务 0x1235/notify 0x1236/write 0xFFE2、地址 `C1:FF:EE:58:02:03` 再次通过全部 GATT 判据；调试环读回最小 SP `0x200047d0` → 栈峰值 14,384 B（可用 17,884 B，余量 3,500 B），Host poll 最大 2,935 µs。
 
 ## 4. 代码落点与验收记录
 
