@@ -112,8 +112,7 @@
     "category": "Wireless",
     "roles": ["peripheral", "broadcaster", "observer"],
     "backends": [
-      { "id": "shim", "label": "ch5xx-ble shim（WCH blob）", "exportable": true, "notes": "现有生成路径；ch5xx-hal 包装 LIBCH58xBLE.a" },
-      { "id": "wchble", "label": "wchble + Trouble（无 blob）", "exportable": false, "notes": "M19 接入中：CH582M LinkRadio + 软 HCI + Trouble Host；实机验收后开放导出" }
+      { "id": "wchble", "label": "wchble + Trouble（无 blob）", "exportable": false, "notes": "M19 唯一后端：CH582M LinkRadio + 软 HCI + Trouble Host；19.3 实机验收后开放导出。WCH blob shim 已于 2026-11-26 归档（archive/m18-ble-shim）" }
     ],
     "interrupts": ["BLEB", "BLEL"],
     "timers": ["TMR0", "TMR1", "TMR2"],

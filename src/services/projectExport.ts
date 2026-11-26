@@ -77,18 +77,10 @@ export function backendVendorZip(backend?: string): string {
   }
 }
 
-/** BLE shim 的 vendor zip（仅 ch5xx 后端 + BLE 档；shim 无 git 上游，始终 path 依赖）。 */
-export function bleVendorZip(backend?: string): string {
-  if ((backend ?? 'ch32-hal') !== 'ch5xx-hal') {
-    throw new Error(`BLE shim 仅随 ch5xx-hal 后端导出（当前：${backend}）`)
-  }
-  return 'ch5xx-ble.zip'
-}
-
 /** zip 对应的 vendor 生成脚本（npm run …），用于加载失败提示。 */
 function vendorScriptFor(zipName: string): string {
   if (zipName === 'ch58x-hal.zip') return 'vendor:hal58x'
-  if (zipName === 'ch5xx-hal.zip' || zipName === 'ch5xx-ble.zip') return 'vendor:hal5xx'
+  if (zipName === 'ch5xx-hal.zip') return 'vendor:hal5xx'
   return 'vendor:hal'
 }
 
@@ -132,7 +124,9 @@ export async function prepareExport(
   }
   // D1/D3：ch5xx BLE 档必须内嵌 shim（Cargo 始终 path 依赖；vendorHal 关闭也要带）
   if (backend === 'ch5xx-hal' && (config.features?.ble ?? false)) {
-    await extractZip(bleVendorZip(backend))
+    throw new ExportBlockedError(
+      'WCH blob shim 已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
+    )
   }
   return { files, vendorEntries, snapshot, config }
 }

@@ -377,7 +377,7 @@
 ## M19（v0.19）CH582M BLE 外设正式接入（2026-11-24）
 
 > **产品目标**。在 CubeMX 的 Peripherals 中启用和配置 BLE，保存、预览、导出并把生成固件烧到 CH582M。首版新增外设和导出接入 `wchble` 与 Trouble Host，使用无 WCH BLE blob 的 CH582M 路径。完整范围、工作量和门禁见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
-> **当前基线**。CubeMX 已有设置页、配置持久化、冲突校验和 shim 导出，BLE 定向 170 项测试及 CH582M 生成工程编译通过。`wchble` 的 CH582M 射频贡献已提交 [PR #34](https://github.com/ch32-rs/wchble/pull/34)，等待评审。自研 A–D 证据保存在 [历史基线](m19-native-ble-baseline.md)。
+> **当前基线**。CubeMX 已有设置页、配置持久化、冲突校验与 Peripherals → Wireless/BLE 外设入口。**2026-11-26 归档裁决**：WCH blob shim 与 CH58x BLE 生成路径全部移入 [archive/m18-ble-shim](../archive/m18-ble-shim/README.md)，BLE 生成后端只保留 `wchble`（`exportable:false`，接通前 BLE 工程被生成期错误阻止）。19.2 已 PASS（1800.06 s 空闲 ACL + 监督恢复）；19.3 阻塞于 embassy-sync Channel 重入 panic。`wchble` 的 CH582M 射频贡献已提交 [PR #34](https://github.com/ch32-rs/wchble/pull/34)，等待评审。自研 A–D 证据保存在 [历史基线](m19-native-ble-baseline.md)。
 
 | # | 交付 | 验收 |
 |---|---|---|

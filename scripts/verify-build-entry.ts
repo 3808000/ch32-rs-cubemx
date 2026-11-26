@@ -30,7 +30,6 @@ const ch58xHalDir = process.env.CH58X_HAL_DIR ?? path.resolve(root, '../referenc
 const ch5xxHalDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
 // ch5xx-hal 的 build.rs 读取 ../ch5xx-data/data（兄弟目录）；vendor 树需一并复制
 const ch5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(ch5xxHalDir), 'ch5xx-data')
-const ch5xxBleDir = process.env.CH5XX_BLE_DIR ?? path.resolve(root, 'vendor-src/ch5xx-ble')
 const halRev = process.env.CH32_HAL_REV ?? HAL_REV
 
 if (!out) {
@@ -44,8 +43,10 @@ const backend = argOf('--hal-backend', data.chip.halBackend ?? 'ch32-hal')
 const isCh58x = backend === 'ch58x-hal'
 const isCh5xx = backend === 'ch5xx-hal'
 
-if (ble && !isCh58x && !isCh5xx) {
-  console.error(`--ble 仅对 ch58x-hal / ch5xx-hal 后端有效（${chip} 选择的是 ${backend}）`)
+if (ble) {
+  console.error(
+    `--ble 已停用：WCH blob shim 已归档（archive/m18-ble-shim），wchble 生成后端尚未接通（M19 19.4）`,
+  )
   process.exit(2)
 }
 
@@ -285,18 +286,7 @@ if (isCh58x) {
       console.error(`[verify] 缺少 ch5xx-data：${ch5xxDataDir}（ch5xx-hal build.rs 会失败）`)
     }
   }
-  // BLE shim：Cargo 始终 path 依赖，必须复制（与浏览器导出的 ch5xx-ble.zip 对应）
-  if (cargoText.includes('path = "vendor/ch5xx-ble"')) {
-    if (fs.existsSync(path.join(ch5xxBleDir, 'Cargo.toml'))) {
-      fs.cpSync(ch5xxBleDir, path.join(out, 'vendor/ch5xx-ble'), {
-        recursive: true,
-        filter: (src) => !src.includes('/.git') && !src.includes('/target'),
-      })
-      console.log(`[verify] vendor/ch5xx-ble ← ${ch5xxBleDir}`)
-    } else {
-      console.error(`[verify] 缺少 ch5xx-ble shim：${ch5xxBleDir}（BLE 构建会失败）`)
-    }
-  }
+  // BLE shim 已归档：不再复制 vendor/ch5xx-ble（BLE 导出在生成期即阻塞）
 } else if (halDir && fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch32-hal"')) {
   fs.cpSync(halDir, path.join(out, 'vendor/ch32-hal'), {
     recursive: true,

@@ -39,7 +39,7 @@ const roleOptions = computed(() =>
 const roleDesc = computed(() => roleOptions.value.find((o) => o.value === store.ble.role)?.desc ?? '')
 
 const backends = computed(() => cap.value?.backends ?? [])
-const backend = computed(() => store.ble.backend ?? 'shim')
+const backend = computed(() => store.ble.backend ?? 'wchble')
 
 const macOptions: { value: BleConfig['macSource']; label: string; desc: string }[] = [
   { value: 'factory', label: '出厂 MAC（推荐）', desc: '读取 ISP ROM 中的唯一地址' },

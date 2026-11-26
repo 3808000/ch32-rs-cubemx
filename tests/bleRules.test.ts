@@ -107,28 +107,6 @@ describe('BLE_LSE_PIN_IN_USE', () => {
   })
 })
 
-describe('BLE_ADC_SHARED', () => {
-  it('正：BLE 开 + ADC 启用 → warning，说明 temperature_raw 抢占', () => {
-    const out = checkConflicts(
-      makeConfig({ peripherals: { ADC: { enabled: true, params: {} } } }),
-      data,
-    )
-    const c = byCode(out, 'BLE_ADC_SHARED')
-    expect(c).toHaveLength(1)
-    expect(c[0].level).toBe('warning')
-    expect(c[0].peripheral).toBe('ADC')
-    expect(c[0].message).toContain('temperature_raw')
-  })
-
-  it('反：ADC 未启用 → 无 warning', () => {
-    const out = checkConflicts(
-      makeConfig({ peripherals: { ADC: { enabled: false, params: {} } } }),
-      data,
-    )
-    expect(byCode(out, 'BLE_ADC_SHARED')).toHaveLength(0)
-  })
-})
-
 describe('BLE_NAME_TOO_LONG', () => {
   it('peripheral 边界：26 字节（扫描响应恰好 31）→ 无错误', () => {
     const name = 'A'.repeat(26)

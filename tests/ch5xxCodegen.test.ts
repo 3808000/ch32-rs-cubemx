@@ -244,7 +244,7 @@ describe('骨架（D2）', () => {
     }
   })
 
-  it('BLE 档不启 hal embassy/time-driver；带 ch5xx-ble path + embassy-sync 0.8 + vendor [patch]', () => {
+  it('BLE 请求（shim 已归档）→ 阻塞导出，不再产出 ch5xx-ble 依赖', () => {
     const cfg = baseConfig({
       features: { embassy: true, debugPrint: false, ble: true },
       ble: {
@@ -259,19 +259,13 @@ describe('骨架（D2）', () => {
         activeScan: false,
       },
     })
-    const c = contentOf(gen(cfg), 'Cargo.toml')
-    expect(c).toContain(
-      'ch5xx-hal = { path = "vendor/ch5xx-hal", default-features = false, features = ["ch582", "rt", "memory-x"] }',
-    )
-    expect(c).toContain('ch5xx-ble = { path = "vendor/ch5xx-ble" }')
-    expect(c).toContain('embassy-sync = "0.8"')
-    expect(c).toContain('critical-section = "1.2"')
-    expect(c).toContain('portable-atomic = { version = "1.11", features = ["critical-section"] }')
-    expect(c).toContain('[patch."https://github.com/ch32-rs/ch5xx-hal"]')
-    expect(c).toContain('ch5xx-hal = { path = "vendor/ch5xx-hal" }')
-    expect(c).not.toContain('embassy-executor =')
-    expect(c).not.toContain('time-driver-tmr0')
-    expect(c).not.toContain('[patch.crates-io]')
+    const r = gen(cfg)
+    expect(r.files).toEqual([])
+    const e = r.errors.find((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
+    expect(e).toBeDefined()
+    expect(e!.level).toBe('error')
+    expect(e!.message).toContain('归档')
+    expect(e!.message).toContain('wchble')
   })
 
   it('git 模式守卫：vendorHal=false → TARGET_FEATURE_UNSUPPORTED，消息含 ch5xx-data', () => {

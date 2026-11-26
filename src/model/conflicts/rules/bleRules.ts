@@ -1,6 +1,5 @@
 // BLE 协议栈规则（M12，契约 D2/D3/D7）：运行时耦合 / LSE 引脚 / ADC 抢占 / 设备名长度 / MAC 格式。
 // 纯函数：只在 features.ble 开启时输出；未启用时零冲突（数据驱动，不做芯片名分支）。
-import { categoryOfPeripheral } from '@/model/device'
 import { DEFAULT_BLE_CONFIG, type BleConfig } from '@/model/types/project'
 import type { ConflictContext } from './context'
 
@@ -65,7 +64,7 @@ export function isValidBleMac(mac: string | undefined): boolean {
 }
 
 export function runBleRules(ctx: ConflictContext): void {
-  const { config, data, pins, peripherals, push } = ctx
+  const { config, data, pins, push } = ctx
 
   // 未启用 BLE → 零冲突（所有 BLE 规则的前置条件）
   if (!config.features?.ble) return
@@ -92,13 +91,22 @@ export function runBleRules(ctx: ConflictContext): void {
         message: `BLE 依赖 ${disabledIrqs.join('、')} 中断，但 NVIC 配置已将其禁用；请恢复中断或关闭 BLE`,
       })
     }
-    if (ble.backend) {
+    // M19 归档裁决（2026-11-26）：WCH blob shim 已归档，wchble 生成后端尚未接通，
+    // 因此当前没有任何可导出的 BLE 后端——BLE 工程一律阻塞导出，绝不静默回退。
+    if (!cap.backends.some((b) => b.exportable)) {
+      const wanted = ble.backend ? `「${ble.backend}」` : ''
+      push({
+        code: 'BLE_BACKEND_UNSUPPORTED',
+        level: 'error',
+        message: `BLE 生成后端${wanted}当前不可导出：WCH blob shim 已归档，wchble 待 M19 19.4 接通；暂时无法导出 BLE 工程`,
+      })
+    } else if (ble.backend) {
       const backend = cap.backends.find((b) => b.id === ble.backend)
       if (!backend || !backend.exportable) {
         push({
           code: 'BLE_BACKEND_UNSUPPORTED',
           level: 'error',
-          message: `BLE 后端「${ble.backend}」当前不可导出（${backend?.notes ?? '未在器件数据中声明'}）；请选择 shim 或等待接入完成`,
+          message: `BLE 后端「${ble.backend}」当前不可导出（${backend?.notes ?? '未在器件数据中声明'}）；请选择可导出的后端`,
         })
       }
     }
@@ -128,18 +136,6 @@ export function runBleRules(ctx: ConflictContext): void {
       level: 'error',
       message: `${lseUsed.join('、')} 是 LSE 32.768kHz 晶振引脚（X32KI/X32KO），BLE 强制使用 LSE 时钟，启用 BLE 后不可复用`,
       pins: lseUsed,
-    })
-  }
-
-  // ---- 耦合警示：BLE temperature_raw 内部会抢占 ADC（与用户 ADC 采样冲突） ----
-  for (const [id, state] of Object.entries(peripherals)) {
-    if (!state.enabled) continue
-    if (categoryOfPeripheral(id) !== 'adc') continue
-    push({
-      code: 'BLE_ADC_SHARED',
-      level: 'warning',
-      message: `${id} 已启用，但 BLE 的 temperature_raw 会 steal ADC（HAL 内部占用 ADC 采样温度），两者不能同时可靠工作`,
-      peripheral: id,
     })
   }
 

@@ -102,7 +102,7 @@ const bleMacSourceOptions: { value: BleConfig['macSource']; label: string; desc:
 
 const bleRoleDesc = computed(() => bleRoleOptions.find((o) => o.value === store.ble.role)?.desc ?? '')
 const bleBackends = computed(() => store.deviceData.peripherals.ble?.backends ?? [])
-const bleBackend = computed(() => store.ble.backend ?? 'shim')
+const bleBackend = computed(() => store.ble.backend ?? 'wchble')
 const bleMacSourceDesc = computed(
   () => bleMacSourceOptions.find((o) => o.value === store.ble.macSource)?.desc ?? '',
 )
@@ -112,7 +112,7 @@ function setBleEnabled(v: boolean) {
   store.setFeatures({ ble: v, ...(v ? { embassy: true } : {}) })
   store.notify(
     v
-      ? `BLE 已启用：使用 busy-poll 运行时${isCh5xx.value ? '（ch5xx-ble shim）' : '（legacy ch58x-hal）'}；32K 低频域缺省 LSE（外部 32.768kHz 晶振）`
+      ? `BLE 已启用：目标后端 wchble（无 blob），生成接入中、暂不可导出；32K 低频域缺省 LSE（外部 32.768kHz 晶振）`
       : 'BLE 已停用（运行时设置保持不变）',
     v ? 'warning' : 'info',
   )

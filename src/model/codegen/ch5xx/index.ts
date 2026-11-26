@@ -5,7 +5,7 @@
 // 与 legacy ch58x 管线的差异（有意为之）：
 // - 骨架含 build.rs（-Tlink.x）与 .cargo [unstable] build-std=["core"]；三档 Cargo feature 矩阵；
 // - 外设 API 换成 ch5xx-hal（Peri 句柄、UART rx/tx 顺序、SPI 全双工、I2C 无上拉、ADC 通道=GPIO 单例）；
-// - BLE 走自建 ch5xx-ble shim（ch5xx-hal 上游未实现 BLE），busy-poll 运行时；
+// - BLE（WCH blob shim）已归档（archive/m18-ble-shim）：生成期直接报错，wchble 后端待 19.4 接通；
 // - 生成期校验补齐 HAL 会返回 Err 的档（D5 五类 code）。
 import type { CodegenResult, CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import { checkConflicts } from '@/model/conflicts'
@@ -21,12 +21,9 @@ import { renderUsart } from './usart'
 import { renderSpi } from './spi'
 import { renderI2c } from './i2c'
 import { renderAdc } from './adc'
-import { renderBle } from './ble'
 import { renderCoreGenerated } from './core'
 import { renderCh5xxHtmlReport, renderReadme } from './readme'
 import {
-  bleGenerationErrors,
-  bleLogSerialAvailable,
   featureWarnings,
   generationErrors,
   resolveClock,
@@ -43,7 +40,7 @@ export function generateCh5xxProject(
   const ble = config.features?.ble ?? false
   // BLE 档是 busy-poll 运行时：不用 embassy executor/Timer，也不启用 hal 的 embassy/time-driver feature。
   const embassy = (config.features?.embassy ?? false) && !ble
-  const tier: Ch5xxTier = ble ? 'ble' : embassy ? 'embassy' : 'blocking'
+  const tier: Ch5xxTier = embassy ? 'embassy' : 'blocking'
   // 时钟生成被 BLE 强制打开（协议栈需要 PLL 主频 + 32K 低频域）
   const clockUsed = sel.clock || ble
   const clock32k = config.ble?.clock32k ?? 'lse'
@@ -66,8 +63,15 @@ export function generateCh5xxProject(
   // 2. 生成期错误（D5：UART/SPI/I2C/PLL + 开漏）
   const usages = derivePeripheralUsage(config, data)
   errors.push(...generationErrors(config, data, usages))
-  // 2b. BLE 生成期兜底（按 code 去重）
-  errors.push(...bleGenerationErrors(config, new Set(errors.map((e) => e.code))))
+  // 2b. BLE：WCH blob shim 已归档，wchble 生成后端尚未接通（19.4）→ 阻塞导出
+  if (ble) {
+    errors.push({
+      code: 'BLE_BACKEND_UNSUPPORTED',
+      level: 'error',
+      message:
+        'WCH blob shim 已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
+    })
+  }
 
   // 3. 时钟：预设关联常量 / 显式 PLL / HSE；BLE 档 32K 由 main.rs 调 shim
   const clockPlan = {
@@ -78,8 +82,7 @@ export function generateCh5xxProject(
 
   if (errors.length > 0) return { files: [], errors }
 
-  const logSerial = bleLogSerialAvailable(config, usages)
-  const warnings = featureWarnings(config, { usages, logSerial }).map((w) => w.message)
+  const warnings = featureWarnings(config, { usages }).map((w) => w.message)
   const files: GeneratedFile[] = []
   const modules: string[] = []
 
@@ -108,11 +111,6 @@ export function generateCh5xxProject(
   if (sel.i2c) addPeri(renderI2c(usages))
   if (sel.adc) addPeri(renderAdc(usages))
 
-  if (ble) {
-    files.push(renderBle(config, logSerial))
-    modules.push('ble')
-  }
-
   files.push(renderCoreGenerated(config, data, sel, modules, peripherals))
 
   // 6. main.rs（用户区，始终生成）
@@ -121,9 +119,6 @@ export function generateCh5xxProject(
     content: render(T.MAIN_RS_TPL, {
       embassy,
       clockUsed,
-      ble,
-      enableLse: ble && clock32k !== 'lsi',
-      clock32k,
     }),
   })
 

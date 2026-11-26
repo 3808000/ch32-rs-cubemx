@@ -21,13 +21,6 @@ import { clockExportIssue, computeClock, matchPreset, mergeClockConfig, sysclkSo
 import { enabledUsage, type PeripheralUsage } from '@/model/peripherals'
 import { identWithPrefix, pinIdent } from '../util'
 import { peripheralClockErrors } from '../clockValidation'
-import {
-  BLE_ADV_PAYLOAD_MAX,
-  BLE_NAME_MAX_BYTES,
-  bleAdvPayloadBytes,
-  bleScanRspPayloadBytes,
-  buildBlePlan,
-} from '../ch58x/ble'
 
 /** Generated 聚合字段：名字 / 类型 / init 表达式（不含字段名与冒号）。 */
 export interface ModField {
@@ -304,91 +297,7 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
   return out
 }
 
-// ---------- BLE 生成期校验（D1/D3） ----------
-
-/** BLE 日志串口：shim 的 set_default_serial 只接 UART1，示例固定 PA9。 */
-export const BLE_LOG_UART = 'UART1'
-export const BLE_LOG_PIN = 'PA9'
-/** LSE 32.768kHz 晶振引脚（X32KI/X32KO）：BLE 强制 LSE，不可被用户占用。 */
-export const BLE_LSE_PINS = ['PA10', 'PA11'] as const
-
-/** BLE 日志串口是否可用：UART1 未启用且 PA9 未被占用。 */
-export function bleLogSerialAvailable(config: ProjectConfig, usages: PeripheralUsage[]): boolean {
-  if (!(config.features?.ble ?? false)) return false
-  const uart1Used = enabledUsage(usages, 'usart').some((u) => u.id === BLE_LOG_UART)
-  const pa9Used = (config.pins ?? []).some((a) => a.pin === BLE_LOG_PIN)
-  return !uart1Used && !pa9Used
-}
-
-/**
- * BLE 生成期兜底：结构约束与 legacy 相同（embassy 配置开关、设备名/广播负载、MAC、LSE 引脚），
- * 但措辞指向 ch5xx shim（HAL 不提供 BLE；ch5xx-ble 是 busy-poll shim）。
- * @param existingCodes 冲突链已报出的 code 集合（避免重复条目）
- */
-export function bleGenerationErrors(
-  config: ProjectConfig,
-  existingCodes: ReadonlySet<string> = new Set(),
-): Conflict[] {
-  const out: Conflict[] = []
-  if (!(config.features?.ble ?? false)) return out
-  const push = (c: Conflict) => {
-    if (!existingCodes.has(c.code)) out.push(c)
-  }
-
-  if (!(config.features?.embassy ?? false)) {
-    push({
-      code: 'BLE_REQUIRES_EMBASSY',
-      level: 'error',
-      message:
-        'BLE 协议栈在工程配置层仍要求 embassy 开关（store 互锁 ble⇒embassy）：ch5xx BLE 档以 busy-poll 运行时生成，' +
-        '不启用 hal 的 embassy/time-driver feature。请启用 embassy 运行时或关闭 BLE',
-    })
-  }
-
-  const plan = buildBlePlan(config)
-  const nameLen = plan.nameBytes.length
-  const advLen = bleAdvPayloadBytes(plan)
-  const rspLen = bleScanRspPayloadBytes(plan)
-  if (nameLen > BLE_NAME_MAX_BYTES || advLen > BLE_ADV_PAYLOAD_MAX || rspLen > BLE_ADV_PAYLOAD_MAX) {
-    const roleHint =
-      plan.role === 'peripheral'
-        ? 'peripheral 的扫描响应还需携带 Tx power 段，完整名最多 26 字节'
-        : plan.role === 'broadcaster'
-          ? 'broadcaster 的扫描响应只放完整名，最多 29 字节'
-          : ''
-    push({
-      code: 'BLE_NAME_TOO_LONG',
-      level: 'error',
-      message:
-        `BLE 设备名超出广播包容量：UTF-8 ${nameLen} 字节（GAP 上限 ${BLE_NAME_MAX_BYTES}），` +
-        `广播负载 ${advLen}/31 字节、扫描响应负载 ${rspLen}/31 字节。${roleHint}；` +
-        '广播/扫描响应 TLV 不会截断生成（避免设备名三处不一致），请缩短设备名',
-    })
-  }
-
-  if (plan.macSource === 'custom' && !plan.macBytes) {
-    push({
-      code: 'BLE_MAC_INVALID',
-      level: 'error',
-      message: `自定义 BLE MAC 格式非法："${config.ble?.mac ?? ''}"；需要 6 段十六进制（人读序，如 AA:BB:CC:DD:EE:FF）`,
-    })
-  }
-
-  for (const pin of BLE_LSE_PINS) {
-    if ((config.pins ?? []).some((a) => a.pin === pin)) {
-      push({
-        code: 'BLE_LSE_PIN_IN_USE',
-        level: 'error',
-        pins: [pin],
-        message:
-          `${pin} 是 LSE 32.768kHz 晶振引脚（X32KI/X32KO）；BLE 强制 LSE（clock32k=lse 缺省时生成 ch5xx_ble::enable_lse() + SelRTCClock=0），` +
-          '启用 BLE 时该引脚不能用作 GPIO 或其他外设',
-      })
-    }
-  }
-
-  return out
-}
+// ---------- BLE 生成期校验已归档（见 archive/m18-ble-shim）：BLE 请求在 index.ts 直接报错 ----------
 
 // ---------- 警告（不阻止导出；供 README/报告展示） ----------
 
@@ -398,7 +307,7 @@ export interface FeatureWarningContext {
   logSerial?: boolean
 }
 
-export function featureWarnings(config: ProjectConfig, ctx: FeatureWarningContext = {}): Conflict[] {
+export function featureWarnings(config: ProjectConfig, _ctx: FeatureWarningContext = {}): Conflict[] {
   const out: Conflict[] = []
   if (config.features?.debugPrint) {
     out.push({
@@ -427,24 +336,6 @@ export function featureWarnings(config: ProjectConfig, ctx: FeatureWarningContex
       code: 'TARGET_FEATURE_UNSUPPORTED',
       level: 'warning',
       message: 'ch5xx 不生成 EXTI 代码（GPIO 中断按端口聚合，data/exti.json 无 pin→通道映射）；请关闭引脚上的 EXTI 开关',
-    })
-  }
-  if ((config.features?.ble ?? false) && ctx.logSerial === false) {
-    out.push({
-      code: 'BLE_LOG_SERIAL_UNAVAILABLE',
-      level: 'warning',
-      message:
-        `BLE 日志串口不可用：UART1 已启用或 ${BLE_LOG_PIN} 已被占用，未生成 UartTx/set_default_serial；` +
-        'BLE 功能不受影响，ble::println! 在无默认串口时静默',
-    })
-  }
-  if ((config.features?.ble ?? false) && ctx.usages && enabledUsage(ctx.usages, 'adc').length > 0) {
-    out.push({
-      code: 'BLE_ADC_SHARED',
-      level: 'warning',
-      message:
-        'BLE 的温度采样回调（ch5xx_ble::temperature_raw）会临时 steal ADC 并恢复寄存器，与用户 ADC 共享外设；' +
-        'BLE 开启时 ADC 读数可能被短暂抢占，请评估采样时序',
     })
   }
   return out

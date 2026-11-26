@@ -7,8 +7,8 @@ import { render } from '../render'
 import { sanitizePackageName } from '../util'
 import * as T from './templates'
 
-/** ch5xx 运行时档（Cargo feature 矩阵：blocking / embassy / BLE busy-poll）。 */
-export type Ch5xxTier = 'blocking' | 'embassy' | 'ble'
+/** ch5xx 运行时档（Cargo feature 矩阵：blocking / embassy；BLE shim 已归档）。 */
+export type Ch5xxTier = 'blocking' | 'embassy'
 
 /** HAL 芯片 feature：data.chip.family 小写（CH582 → ch582；ch5xx-hal 的 ch582 feature）。 */
 export function halChipFeature(data: DeviceData): string {
@@ -18,7 +18,7 @@ export function halChipFeature(data: DeviceData): string {
 /** 三档 feature 列表（D2 逐字）。 */
 export function halFeaturesOf(tier: Ch5xxTier, chipFeature: string): string {
   if (tier === 'embassy') return `["${chipFeature}", "rt", "memory-x", "embassy", "time-driver-tmr0"]`
-  // blocking 与 BLE 档相同：BLE 不启 hal embassy/time-driver
+  // blocking 档不启 hal 的 embassy/time-driver
   return `["${chipFeature}", "rt", "memory-x"]`
 }
 
@@ -34,7 +34,6 @@ export function renderSkeletonFiles(
   }
 
   const packageName = sanitizePackageName(config.projectName)
-  const ble = tier === 'ble'
   const embassy = tier === 'embassy'
   const files: GeneratedFile[] = [
     {
@@ -46,7 +45,6 @@ export function renderSkeletonFiles(
         halRev: CH5XX_HAL_REV,
         halFeatures: halFeaturesOf(tier, halChipFeature(data)),
         embassy,
-        ble,
         embassyGit: EMBASSY_GIT,
         embassyRev: EMBASSY_GIT_REV,
       }),

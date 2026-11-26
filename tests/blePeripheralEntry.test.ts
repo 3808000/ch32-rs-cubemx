@@ -35,7 +35,8 @@ describe('BLE 外设数据声明', () => {
     expect(cap?.instance).toBe('BLE')
     expect(cap?.category).toBe('Wireless')
     expect(cap?.roles).toEqual(['peripheral', 'broadcaster', 'observer'])
-    expect(cap?.backends.map((b) => b.id)).toEqual(['shim', 'wchble'])
+    expect(cap?.backends.map((b) => b.id)).toEqual(['wchble'])
+    expect(cap?.backends.every((b) => !b.exportable)).toBe(true)
     expect(cap?.interrupts).toEqual(['BLEB', 'BLEL'])
     expect(cap?.requires?.lse).toBe(true)
   })
@@ -120,9 +121,12 @@ describe('BLE 资源冲突', () => {
     expect(c[0].message).toContain('wchble')
   })
 
-  it('backend=shim 或缺省 → 无 BLE_BACKEND_UNSUPPORTED', () => {
-    expect(checkConflicts(config({ ble: bleConfig({ backend: 'shim' }) }), ch582).filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
-    expect(checkConflicts(config(), ch582).filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
+  it('缺省后端（shim 已归档、wchble 未接通）→ BLE_BACKEND_UNSUPPORTED error', () => {
+    const out = checkConflicts(config(), ch582)
+    const c = out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
+    expect(c).toHaveLength(1)
+    expect(c[0].level).toBe('error')
+    expect(c[0].message).toContain('归档')
   })
 
   it('BLE 关闭时资源规则不触发', () => {

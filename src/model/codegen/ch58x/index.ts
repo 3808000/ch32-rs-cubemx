@@ -23,10 +23,9 @@ import { renderUsart } from './usart'
 import { renderSpi } from './spi'
 import { renderI2c } from './i2c'
 import { renderAdc } from './adc'
-import { renderBle } from './ble'
 import { renderCoreGenerated } from './core'
 import { renderCh58xHtmlReport, renderReadme } from './readme'
-import { bleGenerationErrors, bleLogSerialAvailable, featureWarnings, generationErrors, resolveClock } from './derive'
+import { featureWarnings, generationErrors, resolveClock } from './derive'
 import type { PeriModule } from './derive'
 
 export { CH58X_HAL_GIT, CH58X_HAL_REV } from '../halRev'
@@ -37,14 +36,10 @@ export function generateCh58xProject(
   sel: CodegenSelection,
 ): CodegenResult {
   const ble = config.features?.ble ?? false
-  // BLE 档仍要求 features.embassy（D2：Cargo features 编译耦合 ["embassy", "ble"]），但 M13 起
-  // 生成骨架按 busy-poll 运行时处理：不用 embassy executor/Timer、不用 nightly feature。
-  // 因此“运行时 embassy”只看非 BLE 工程——ble 分支生成器完全忽略 features.embassy。
-  const embassy = (config.features?.embassy ?? false) && !ble
-  // 时钟生成被 BLE 强制打开：协议栈需要 PLL 主频配置 + 32K 低频域。
-  // M14：ble.clock32k 缺省 lse → enable_lse() + stack_init SelRTCClock=0（实机连接建立已验证）；
-  // lsi 选项（无晶振板）→ 不追加 enable_lse + SelRTCClock=1（LSI 校准未移植，连接稳定性未保证）。
-  const clockUsed = sel.clock || ble
+  // BLE（WCH blob shim / LIBCH58xBLE.a）已归档：运行时只看非 BLE 工程，BLE 请求在下方直接报错。
+  const embassy = config.features?.embassy ?? false
+  // 时钟生成被 BLE 强制打开（历史行为；BLE 已归档后仅跟随 selection）
+  const clockUsed = sel.clock
 
   // 1. 配置期冲突（error 阻止导出）；unlockedPins 与 preflight 保持一致（CH582M 的 PB23=nrst 可解锁）
   const conflicts = checkConflicts(config, data, config.unlockedPins ?? [])
@@ -56,21 +51,27 @@ export function generateCh58xProject(
   const usages = derivePeripheralUsage(config, data)
   errors.push(...generationErrors(config, data, usages))
   if (clockUsed) errors.push(...peripheralClockErrors(config, data, usages, 'ch58x-hal'))
-  // 2b. BLE 生成期兜底（D2/D3/D7；冲突链已报的 code 不重复报）
-  errors.push(...bleGenerationErrors(config, new Set(errors.map((e) => e.code))))
+  // 2b. BLE：WCH blob shim / LIBCH58xBLE.a 已归档，wchble 生成后端尚未接通（19.4）→ 阻塞导出
+  if (ble) {
+    errors.push({
+      code: 'BLE_BACKEND_UNSUPPORTED',
+      level: 'error',
+      message:
+        'WCH blob shim（LIBCH58xBLE.a）已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
+    })
+  }
 
-  // 3. 时钟：只支持 PLL（预设方法或显式 ClockSrc::PLL(div)）；BLE 档按 clock32k 决定 LSE
+  // 3. 时钟：只支持 PLL（预设方法或显式 ClockSrc::PLL(div)）
   const clockPlan = {
     ...resolveClock(config, data),
-    enableLse: ble && (config.ble?.clock32k ?? 'lse') === 'lse',
+    enableLse: false,
   }
   if (clockUsed && clockPlan.error) errors.push(clockPlan.error)
 
   if (errors.length > 0) return { files: [], errors }
 
-  const logSerial = bleLogSerialAvailable(config, usages)
   // warning 不放进 errors（任何条目都会阻止导出）；通过 README/报告诚实标注
-  const warnings = featureWarnings(config, { usages, logSerial }).map((w) => w.message)
+  const warnings = featureWarnings(config, { usages }).map((w) => w.message)
   const files: GeneratedFile[] = []
   const modules: string[] = []
 
@@ -99,18 +100,13 @@ export function generateCh58xProject(
   if (sel.i2c) addPeri(renderI2c(usages))
   if (sel.adc) addPeri(renderAdc(usages))
 
-  // BLE 脚手架（D4）：开启即生成，不受其他 selection 开关影响（main.rs 依赖它）
-  if (ble) {
-    files.push(renderBle(config, logSerial))
-    modules.push('ble')
-  }
-
+  // BLE 脚手架已归档：不再生成 src/generated/ble.rs
   files.push(renderCoreGenerated(config, data, sel, modules, peripherals))
 
   // 6. main.rs（用户区，始终生成）
   files.push({
     path: 'src/main.rs',
-    content: render(T.MAIN_RS_TPL, { embassy, clockUsed, ble }),
+    content: render(T.MAIN_RS_TPL, { embassy, clockUsed, ble: false }),
   })
 
   // 7. cube.json（配置回读；ble 字段随 config 原样序列化）

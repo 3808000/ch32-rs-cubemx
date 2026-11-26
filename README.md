@@ -15,7 +15,7 @@
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
-- **BLE 配置（CH582M）**：数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、MAC、UUID16、notify 等参数；legacy ch58x-hal 路径的广播、连接建立与手机侧 GATT 读写已实机验证；ch5xx-hal 路径（`ch5xx-ble` shim）亦已实机验证通过（连接 → GATT 读写 → notify 1s 周期，2026-11-19 复验 ×2；见 [HAL_API_NOTES §17](docs/HAL_API_NOTES.md)）。
+- **BLE 配置（CH582M）**：数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、MAC、UUID16、notify 等参数，入口在 Peripherals → Wireless/BLE。**当前不可导出**：WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），无 blob 的 `wchble` + Trouble 后端尚在接入（M19 19.3/19.4）；BLE 开启时冲突与生成器会给出阻塞错误，不静默产出无 BLE 工程。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
 - **代码生成**：`src/generated/**` 每次导出整体重写，`src/main.rs` 永不覆盖；导出工程内嵌完整 vendor HAL 并以 path 依赖引用；H417 生成双核 Cargo workspace；导出前有冲突预览与逐文件决议，保留用户手改内容。
 - **工程回读与管理**：`cube.json` 导入/导出可往返编辑；桌面端磁盘工程库、自动保存、最近工程、全局撤销/重做、Monaco 只读预览与 diff、HTML 单文件报告、可选 VS Code 配置。
@@ -31,11 +31,11 @@
 | CH32V307VCT6 | LQFP100 | QingKe V4F（RV32IMAFC） | `riscv32imfc-unknown-none-elf`（自定义 target，build-std）· nightly | ✅ ch32-hal（blocking / embassy） |
 | CH32X035C8T6 | LQFP48 | QingKe V4C（RV32IMAC） | `riscv32imc-unknown-none-elf` · stable | ✅ ch32-hal（blocking / embassy） |
 | CH32H417QEU6 | QFN128 | QingKe V3F + V5F 双核 | `riscv32imafc` / `riscv32imafbc` · stable | ✅ ch32-hal（双核 workspace，`cargo xtask build`；embassy 档暂不开放——双核异步路径待端到端验证） |
-| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · nightly（build-std） | ✅ ch5xx-hal（blocking / embassy）+ `ch5xx-ble` shim（BLE，实机复验中）；legacy ch58x-hal opt-in（blocking / embassy / BLE） |
+| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · nightly（build-std） | ✅ ch5xx-hal（blocking / embassy）；legacy ch58x-hal opt-in（blocking / embassy）；BLE 生成暂停（shim 已归档，wchble 接入中） |
 
 说明：CH582M 编译目标刻意选用 `riscv32imc`，以规避其 QingKe 原子指令缺陷（上游认可的回退路径），不属于数据错误。芯片差异由 `data/devices/<chip>/` 下的 JSON 数据表达，新增同族芯片以数据接入为主。
 
-说明（M17）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），BLE 由本仓库自带的 `ch5xx-ble` shim 提供（上游 ch5xx-hal 的 BLE 尚未实现）；可在 Project settings 切回 legacy ch58x-hal。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**：其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`（BLE 档另含 `vendor/ch5xx-ble`），纯 git rev 依赖会直接 panic。ch5xx 三档使用 nightly + `build-std=["core"]`（需要 `rust-src`），legacy 两档仍为 stable。
+说明（M17/M19）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），可在 Project settings 切回 legacy ch58x-hal。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**：其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`，纯 git rev 依赖会直接 panic。ch5xx 档使用 nightly + `build-std=["core"]`（需要 `rust-src`），legacy 档仍为 stable。**BLE 说明**：`ch5xx-ble` shim 与 CH58x BLE 生成路径已归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），BLE 生成后端只保留 `wchble`（Trouble Host，无 blob），待 M19 19.4 接通后才开放导出；在此之前 BLE 工程会被生成期错误阻止。
 
 ## 截图
 
@@ -79,12 +79,12 @@ sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev
 
 Windows 使用系统 WebView2（Windows 10/11 通常已自带）与 Rust MSVC 工具链；macOS 使用系统自带 WKWebView，建议安装 Xcode Command Line Tools。
 
-## BLE EVT 对照测试矩阵（M18）
+## BLE EVT 对照测试矩阵（M18，已归档）
 
-`ble-evt-tests/` 含 22 个对照 WCH CH583 EVT 蓝牙例程的独立实现测试 bin（ch5xx-hal + `ch5xx-ble` shim）：Peripheral 五特征族、HID×4、心率/骑行/跑步传感器、SpeedTest×2、BLE_UART（BLE 回环）、Broadcaster/Observer、Central/CentPeri/MultiCentral/MultiCentPeri、周期广播×2、OTA（只读 INFO、**不写 flash**）、IoCHub。规格来源 `docs/m18-evt-specs.md`（事实参数表，不含 WCH 源码表达）；判据与偏离见 `docs/M18_BLE_EVT_CONTRACT.md`。
+`archive/m18-ble-shim/ble-evt-tests/` 含 22 个对照 WCH CH583 EVT 蓝牙例程的独立实现测试 bin（ch5xx-hal + `ch5xx-ble` shim，**已归档、不参与 CI**）：Peripheral 五特征族、HID×4、心率/骑行/跑步传感器、SpeedTest×2、BLE_UART（BLE 回环）、Broadcaster/Observer、Central/CentPeri/MultiCentral/MultiCentPeri、周期广播×2、OTA（只读 INFO、**不写 flash**）、IoCHub。规格来源 `docs/m18-evt-specs.md`（事实参数表，不含 WCH 源码表达）；判据与偏离见 `docs/M18_BLE_EVT_CONTRACT.md`。
 
 ```bash
-cd ble-evt-tests && cargo build --release --bins   # nightly + rust-src（build-std=core）
+cd archive/m18-ble-shim/ble-evt-tests && cargo build --release --bins   # 归档参考：nightly + rust-src（build-std=core）
 # 烧录（绝对路径）：pkexec openocd -f wch-riscv.cfg -c "program <abs elf> verify reset exit"
 # 宿主判据：/tmp/m18-ble-host/run_case.sh <case> --name ... --notify uuid:period_ms:count
 ```
@@ -113,8 +113,7 @@ CubeMX 已在 Project Settings 提供 BLE 配置，Peripherals 现已包含 **Wi
 rustup toolchain install stable nightly --component rust-src
 npm run verify:build              # 默认芯片集（CH582M 默认 ch5xx-hal）
 npm run verify:build -- --embassy # 异步（embassy + DMA）
-npm run verify:build -- --ble     # CH582M BLE（ch5xx-ble shim 真实链接）
-npm run verify:build -- --legacy-hal --ble  # CH582M 切回 legacy ch58x-hal
+npm run verify:build -- --ble     # 已停用：BLE 导出暂停（shim 归档、wchble 待接通），退出码 2
 ```
 
 M17 后 CH582M 默认后端为 ch5xx-hal；`--legacy-hal`（或 `--hal-backend ch58x-hal`）用于 legacy 回归。五档 cargo 验证状态见 [ROADMAP M17](docs/ROADMAP.md)。
@@ -160,7 +159,7 @@ M17 后 CH582M 默认后端为 ch5xx-hal；`--legacy-hal`（或 `--hal-backend c
 
 - 你通过本工具生成的工程中的**用户代码归你所有**，可自由选择许可。
 - 生成工程内嵌的 vendor HAL（`vendor/ch32-hal/`、`vendor/ch5xx-hal/`、`vendor/ch5xx-data/`、`vendor/ch58x-hal/`）为 **MIT / Apache-2.0 双许可**（上游 (c) 2023 Andelf）；打包时随附其 `LICENSE-MIT` 与 `LICENSE-APACHE` 副本，满足再分发署名要求。
-- **BLE shim 为派生作品**：`vendor/ch5xx-ble/` 的 GAP/GATT/FFI 包装层源自 [ch32-rs/ch58x-hal](https://github.com/ch32-rs/ch58x-hal)（MIT / Apache-2.0，(c) 2023 Andelf），随附 `LICENSE-MIT` / `LICENSE-APACHE`。shim 内 `vendor/LIBCH58xBLE.a`、`libISP583.a` 是 **WCH 预编译二进制 blob**（原样未修改，仅用于链接）；其著作权与再分发条件归 WCH，使用前请自行确认适用许可。
+- **BLE shim 已归档**：`archive/m18-ble-shim/vendor-src/ch5xx-ble/` 的 GAP/GATT/FFI 包装层源自 [ch32-rs/ch58x-hal](https://github.com/ch32-rs/ch58x-hal)（MIT / Apache-2.0，(c) 2023 Andelf），随附 `LICENSE-MIT` / `LICENSE-APACHE`。shim 内 WCH 预编译二进制 blob 的著作权与再分发条件归 WCH。该目录**不再随导出分发**；`wchble` 路线不含任何 WCH BLE 二进制。
 - 器件数据导入自 [ch32-data](https://github.com/ch32-rs/ch32-data)（同为 MIT / Apache-2.0 双许可）；`data/devices/` 下的 JSON 为本仓库在其事实基础上的整理与扩展，依本仓库 MIT 许可。`ch5xx` 的芯片 YAML 来自 [ch5xx-data](https://github.com/ch32-rs/ch5xx-data)（MIT / Apache-2.0），随 vendor 树内嵌。
 
 ### 商标与文档
