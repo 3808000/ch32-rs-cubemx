@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // M19：BLE 单实例工作区。BLE 不是 AF 引脚外设，配置复用 store.ble / features.ble；
 // 实例、后端与资源占用来自 data/devices/<chip>/peripherals.json 的 ble 节。
-import { computed } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ArrowLeft, Document, Setting } from '@element-plus/icons-vue'
 import { useProjectStore } from '@/controllers/project'
 import { BLE_NAME_BUDGET } from '@/model/conflicts/rules/bleRules'
@@ -87,6 +87,30 @@ function setCustomMac(mac: string) {
 function setClock32k(v: 'lse' | 'lsi') {
   store.setBle({ clock32k: v })
 }
+
+/** el-input 只给 :model-value 时每次按键会被 prop 重置：用本地草稿承接输入，change 时提交。 */
+const uuidDraft = reactive({
+  serviceUuid16: '',
+  notifyUuid16: '',
+  writeUuid16: '',
+})
+const macDraft = ref('')
+function syncDrafts() {
+  uuidDraft.serviceUuid16 = fmtUuid(store.ble.serviceUuid16)
+  uuidDraft.notifyUuid16 = fmtUuid(store.ble.notifyUuid16)
+  uuidDraft.writeUuid16 = fmtUuid(store.ble.writeUuid16)
+  macDraft.value = store.ble.mac ?? ''
+}
+watch(
+  () => [
+    store.ble.serviceUuid16,
+    store.ble.notifyUuid16,
+    store.ble.writeUuid16,
+    store.ble.mac,
+  ],
+  syncDrafts,
+)
+syncDrafts()
 
 /** UUID16 显示为 0xFFE0；解析接受带/不带 0x 前缀的十六进制。 */
 function fmtUuid(n: number): string {
@@ -215,11 +239,11 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
                 <span class="ble-note">{{ macDesc }}</span>
                 <el-input
                   v-if="store.ble.macSource === 'custom'"
-                  :model-value="store.ble.mac ?? ''"
+                  v-model="macDraft"
                   size="small"
                   style="width: 200px"
                   placeholder="AA:BB:CC:DD:EE:FF"
-                  @change="setCustomMac($event)"
+                  @blur="setCustomMac(macDraft)"
                 />
               </div>
             </div>
@@ -227,11 +251,11 @@ function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: 
               <div class="ble-label">GATT UUID16</div>
               <div class="ble-value">
                 <span class="ble-note">服务</span>
-                <el-input :model-value="fmtUuid(store.ble.serviceUuid16)" size="small" style="width: 96px" @change="setUuid('serviceUuid16', $event)" />
+                <el-input v-model="uuidDraft.serviceUuid16" size="small" style="width: 96px" @blur="setUuid('serviceUuid16', uuidDraft.serviceUuid16)" />
                 <span class="ble-note">notify</span>
-                <el-input :model-value="fmtUuid(store.ble.notifyUuid16)" size="small" style="width: 96px" @change="setUuid('notifyUuid16', $event)" />
+                <el-input v-model="uuidDraft.notifyUuid16" size="small" style="width: 96px" @blur="setUuid('notifyUuid16', uuidDraft.notifyUuid16)" />
                 <span class="ble-note">write</span>
-                <el-input :model-value="fmtUuid(store.ble.writeUuid16)" size="small" style="width: 96px" @change="setUuid('writeUuid16', $event)" />
+                <el-input v-model="uuidDraft.writeUuid16" size="small" style="width: 96px" @blur="setUuid('writeUuid16', uuidDraft.writeUuid16)" />
               </div>
             </div>
             <div v-if="store.ble.role === 'observer'" class="ble-row">

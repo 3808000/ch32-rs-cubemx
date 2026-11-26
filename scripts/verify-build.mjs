@@ -33,7 +33,6 @@ const halDir = process.env.CH32_HAL_DIR ?? path.resolve(root, '../reference/ch32
 const hal58xDir = process.env.CH58X_HAL_DIR ?? path.resolve(root, '../reference/ch58x-hal')
 const hal5xxDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
 const hal5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(hal5xxDir), 'ch5xx-data')
-const shim5xxDir = process.env.CH5XX_BLE_DIR ?? path.resolve(root, 'vendor-src/ch5xx-ble')
 
 // cargo 1.98 会直接读取 git 全局的 http.proxy（不走 GIT_CONFIG_GLOBAL 覆盖）；
 // 本机代理可能并未运行——代理挂了时用「临时 HOME + 空 .gitconfig + CARGO_HOME 指回原位」
@@ -72,7 +71,6 @@ if (fs.existsSync(halDir)) env.CH32_HAL_DIR = halDir
 if (fs.existsSync(hal58xDir)) env.CH58X_HAL_DIR = hal58xDir
 if (fs.existsSync(hal5xxDir)) env.CH5XX_HAL_DIR = hal5xxDir
 if (fs.existsSync(hal5xxDataDir)) env.CH5XX_DATA_DIR = hal5xxDataDir
-if (fs.existsSync(shim5xxDir)) env.CH5XX_BLE_DIR = shim5xxDir
 
 /** 读取 chip.json（缺失返回 null；生成阶段会先报未注册芯片）。 */
 function chipInfo(chip) {

@@ -21,6 +21,7 @@ import { renderUsart } from './usart'
 import { renderSpi } from './spi'
 import { renderI2c } from './i2c'
 import { renderAdc } from './adc'
+import { renderBle } from './ble'
 import { renderCoreGenerated } from './core'
 import { renderCh5xxHtmlReport, renderReadme } from './readme'
 import {
@@ -63,15 +64,16 @@ export function generateCh5xxProject(
   // 2. 生成期错误（D5：UART/SPI/I2C/PLL + 开漏）
   const usages = derivePeripheralUsage(config, data)
   errors.push(...generationErrors(config, data, usages))
-  // 2b. BLE：WCH blob shim 已归档，wchble 生成后端尚未接通（19.4）→ 阻塞导出
-  if (ble) {
+  // 2b. BLE（M19 19.4）：wchble + Trouble 单连接 Peripheral
+  if (ble && !data.peripherals.ble) {
     errors.push({
       code: 'BLE_BACKEND_UNSUPPORTED',
       level: 'error',
-      message:
-        'WCH blob shim 已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
+      message: `${data.chip.chip} 未声明 BLE 能力，不能导出 BLE 工程`,
     })
   }
+  const bleRender = ble ? renderBle(config) : null
+  if (bleRender?.error) errors.push(bleRender.error)
 
   // 3. 时钟：预设关联常量 / 显式 PLL / HSE；BLE 档 32K 由 main.rs 调 shim
   const clockPlan = {
@@ -83,11 +85,12 @@ export function generateCh5xxProject(
   if (errors.length > 0) return { files: [], errors }
 
   const warnings = featureWarnings(config, { usages }).map((w) => w.message)
+  if (bleRender && bleRender.notes.length > 0) warnings.push(...bleRender.notes)
   const files: GeneratedFile[] = []
   const modules: string[] = []
 
   // 4. 骨架（Cargo/rust-toolchain/.cargo/build.rs/.gitignore + 可选 .vscode）
-  files.push(...renderSkeletonFiles(config, data, sel, tier))
+  files.push(...renderSkeletonFiles(config, data, sel, tier, ble))
 
   // 5. 生成区
   if (clockUsed) {
@@ -110,6 +113,10 @@ export function generateCh5xxProject(
   if (sel.spi) addPeri(renderSpi(config, usages))
   if (sel.i2c) addPeri(renderI2c(usages))
   if (sel.adc) addPeri(renderAdc(usages))
+  if (bleRender) {
+    files.push(...bleRender.files)
+    modules.push('board', 'diag', 'ble')
+  }
 
   files.push(renderCoreGenerated(config, data, sel, modules, peripherals))
 
@@ -119,6 +126,7 @@ export function generateCh5xxProject(
     content: render(T.MAIN_RS_TPL, {
       embassy,
       clockUsed,
+      ble,
     }),
   })
 

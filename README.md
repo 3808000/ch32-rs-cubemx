@@ -15,7 +15,7 @@
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
-- **BLE 配置（CH582M）**：数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、MAC、UUID16、notify 等参数，入口在 Peripherals → Wireless/BLE。**当前不可导出**：WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），无 blob 的 `wchble` + Trouble 后端尚在接入（M19 19.3/19.4）；BLE 开启时冲突与生成器会给出阻塞错误，不静默产出无 BLE 工程。
+- **BLE 配置（CH582M）**：Peripherals → Wireless/BLE 单实例工作区，数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、静态随机地址、UUID16 等参数。导出走 **`wchble`（RF/LL/软 HCI）+ Trouble Host（GAP/ATT/GATT）**，无任何 WCH BLE 二进制；WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)）。首版只导出 peripheral + ch5xx-hal + 外部 32.768 kHz；导出包内嵌 `vendor/wchble`、`vendor/trouble-host`、`vendor/host-macros`，可离线构建。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
 - **代码生成**：`src/generated/**` 每次导出整体重写，`src/main.rs` 永不覆盖；导出工程内嵌完整 vendor HAL 并以 path 依赖引用；H417 生成双核 Cargo workspace；导出前有冲突预览与逐文件决议，保留用户手改内容。
 - **工程回读与管理**：`cube.json` 导入/导出可往返编辑；桌面端磁盘工程库、自动保存、最近工程、全局撤销/重做、Monaco 只读预览与 diff、HTML 单文件报告、可选 VS Code 配置。
@@ -31,7 +31,7 @@
 | CH32V307VCT6 | LQFP100 | QingKe V4F（RV32IMAFC） | `riscv32imfc-unknown-none-elf`（自定义 target，build-std）· nightly | ✅ ch32-hal（blocking / embassy） |
 | CH32X035C8T6 | LQFP48 | QingKe V4C（RV32IMAC） | `riscv32imc-unknown-none-elf` · stable | ✅ ch32-hal（blocking / embassy） |
 | CH32H417QEU6 | QFN128 | QingKe V3F + V5F 双核 | `riscv32imafc` / `riscv32imafbc` · stable | ✅ ch32-hal（双核 workspace，`cargo xtask build`；embassy 档暂不开放——双核异步路径待端到端验证） |
-| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · nightly（build-std） | ✅ ch5xx-hal（blocking / embassy）；legacy ch58x-hal opt-in（blocking / embassy）；BLE 生成暂停（shim 已归档，wchble 接入中） |
+| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · nightly（build-std） | ✅ ch5xx-hal（blocking / embassy）；legacy ch58x-hal opt-in（blocking / embassy）；BLE = wchble + Trouble（peripheral，实机 GATT 验证） |
 
 说明：CH582M 编译目标刻意选用 `riscv32imc`，以规避其 QingKe 原子指令缺陷（上游认可的回退路径），不属于数据错误。芯片差异由 `data/devices/<chip>/` 下的 JSON 数据表达，新增同族芯片以数据接入为主。
 
@@ -113,7 +113,8 @@ CubeMX 已在 Project Settings 提供 BLE 配置，Peripherals 现已包含 **Wi
 rustup toolchain install stable nightly --component rust-src
 npm run verify:build              # 默认芯片集（CH582M 默认 ch5xx-hal）
 npm run verify:build -- --embassy # 异步（embassy + DMA）
-npm run verify:build -- --ble     # 已停用：BLE 导出暂停（shim 归档、wchble 待接通），退出码 2
+npm run vendor:ble                 # 生成 public/vendor/{wchble,trouble-host}.zip（导出内嵌用）
+npm run verify:build -- --chip CH582M --ble --ble-name cube-ble-582 --ble-mac C2:11:22:33:44:55 --ble-service 0x1234 --ble-notify 0x1235 --ble-write 0x1236
 ```
 
 M17 后 CH582M 默认后端为 ch5xx-hal；`--legacy-hal`（或 `--hal-backend ch58x-hal`）用于 legacy 回归。五档 cargo 验证状态见 [ROADMAP M17](docs/ROADMAP.md)。

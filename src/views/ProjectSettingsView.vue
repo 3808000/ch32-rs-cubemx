@@ -6,7 +6,7 @@
 // Generation 说明导出选项并打开 CodegenDialog（与 Pinout 共用同一生成服务）；
 // Advanced 展示 M1 再生成安全网的 fileGroup 策略、M8 类别级冲突策略（Automatic Conflict Handling Rules）
 // 与冲突决议选项。
-import { computed, reactive } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { Expand, Fold, FolderOpened, Menu, Promotion } from '@element-plus/icons-vue'
 import type { BleConfig, ConflictPolicyMode, ConflictResolution, FileGroup } from '@/model/types'
 import { useProjectStore } from '@/controllers/project'
@@ -112,7 +112,7 @@ function setBleEnabled(v: boolean) {
   store.setFeatures({ ble: v, ...(v ? { embassy: true } : {}) })
   store.notify(
     v
-      ? `BLE 已启用：目标后端 wchble（无 blob），生成接入中、暂不可导出；32K 低频域缺省 LSE（外部 32.768kHz 晶振）`
+      ? `BLE 已启用：后端 wchble + Trouble（无 blob），导出含 vendor/wchble 与 vendor/trouble-host；32K 低频域固定 LSE（外部 32.768kHz 晶振）`
       : 'BLE 已停用（运行时设置保持不变）',
     v ? 'warning' : 'info',
   )
@@ -166,6 +166,21 @@ function setBleClock32k(v: 'lse' | 'lsi') {
 function fmtUuid(n: number): string {
   return `0x${(n & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`
 }
+
+/** el-input 只给 :model-value 时每次按键会被 prop 重置：本地草稿承接输入，change 时提交。 */
+const uuidDraft = reactive({ serviceUuid16: '', notifyUuid16: '', writeUuid16: '' })
+const macDraft = ref('')
+function syncBleDrafts() {
+  uuidDraft.serviceUuid16 = fmtUuid(store.ble.serviceUuid16)
+  uuidDraft.notifyUuid16 = fmtUuid(store.ble.notifyUuid16)
+  uuidDraft.writeUuid16 = fmtUuid(store.ble.writeUuid16)
+  macDraft.value = store.ble.mac ?? ''
+}
+watch(
+  () => [store.ble.serviceUuid16, store.ble.notifyUuid16, store.ble.writeUuid16, store.ble.mac],
+  syncBleDrafts,
+)
+syncBleDrafts()
 
 function setUuid(field: 'serviceUuid16' | 'notifyUuid16' | 'writeUuid16', text: string) {
   const n = Number.parseInt(String(text).trim().replace(/^0x/i, ''), 16)
@@ -428,7 +443,7 @@ function onGenerate() {
                 </el-select>
                 <span class="ps-note">
                   {{ isCh5xx
-                    ? 'ch5xx-hal：上游重写版，nightly + build-std；BLE 走 ch5xx-ble shim'
+                    ? 'ch5xx-hal：上游重写版，nightly + build-std；BLE 走 wchble + Trouble（无 blob）'
                     : 'ch58x-hal：legacy 后端（stable），保留旧工程生成结果' }}
                 </span>
               </div>
@@ -449,7 +464,7 @@ function onGenerate() {
                 <span class="ps-note">
                   {{
                     bleEnabled
-                      ? `BLE 档：busy-poll 运行时（${isCh5xx ? 'ch5xx-ble shim，nightly' : 'legacy，stable'}），不初始化 embassy 执行器/Timer`
+                      ? `BLE 档：wchble 协作式轮询运行时（nightly + build-std），不初始化 embassy 执行器`
                       : runtime === 'embassy'
                         ? isCh5xx
                           ? 'embassy 档：time-driver-tmr0；hal::init 内部初始化时间驱动（无 hal::embassy::init）'
@@ -470,7 +485,7 @@ function onGenerate() {
               <div class="ps-value">
                 <span class="ps-note">
                   {{ isCh5xx
-                    ? 'ch5xx-hal 后端：embassy 档提供 GPIO 异步等待与 Timer（time-driver-tmr0）；SPI/I2C/UART 的 async 驱动上游已实现，本期生成器仍生成阻塞初始化。BLE 见下方 BLE 节（shim）。'
+                    ? 'ch5xx-hal 后端：embassy 档提供 GPIO 异步等待与 Timer（time-driver-tmr0）；SPI/I2C/UART 的 async 驱动上游已实现，本期生成器仍生成阻塞初始化。BLE 见下方 BLE 节（wchble）。'
                     : 'ch58x-hal（legacy）后端：embassy 档提供 GPIO 异步等待与 Timer；UART/SPI/I2C/ADC 仍为阻塞驱动（HAL 无异步外设实现）。BLE 协议栈见下方 BLE 节。' }}
                 </span>
               </div>
@@ -514,7 +529,7 @@ function onGenerate() {
         </CollapsiblePanel>
       </div>
 
-      <!-- BLE（M12/M17：CH58x 家族芯片；ch5xx → shim，legacy → 旧路径） -->
+      <!-- BLE（M19：CH58x 家族芯片；导出只走 wchble + Trouble） -->
       <div v-if="supportsBle" id="ps-ble" class="ps-section">
         <CollapsiblePanel v-model:open="open.ble" title="BLE">
           <div class="ps-rows">
@@ -522,13 +537,13 @@ function onGenerate() {
               <div class="ps-label">启用 BLE</div>
               <div class="ps-value">
                 <el-switch :model-value="bleEnabled" size="small" @change="setBleEnabled($event === true)" />
-                <span class="ps-note">开启后使用 busy-poll 运行时；生成 src/generated/ble.rs 与启动代码（{{ isCh5xx ? 'ch5xx-ble shim' : 'legacy ch58x-hal' }}）</span>
+                <span class="ps-note">开启后生成 src/generated/ble.rs（wchble + Trouble）与启动入口</span>
               </div>
             </div>
           </div>
           <p class="ps-note ps-ble-note">
             BLE 档使用 busy-poll 运行时（连续轮询无 delay）：{{ isCh5xx
-              ? 'ch5xx-hal 上游未实现 BLE，协议栈由自建 ch5xx-ble shim 包装（ble::init + ch5xx-metapac 平台胶水），不启用 HAL 的 embassy/time-driver feature。'
+              ? 'ch5xx-hal 不提供 BLE：生成器接入 wchble（RF/LL/软 HCI）与 Trouble Host（GAP/ATT/GATT），不链接任何 WCH BLE 二进制。'
               : '绕开上游 ch58x-hal embassy 时间驱动（SysTick 空闲停计）与 qingke-rt 启动缺陷（mstatus.MIE=0）。' }}
             32K 低频域缺省 LSE（外部 32.768kHz 晶振，官方模组标配；M14 实机连接建立已验证）；无晶振板可选 LSI 回退（未移植 LSI 校准，连接稳定性未保证）。
             PA10/PA11（X32KI/X32KO）仍按 M12 契约保留不可分配。
@@ -543,7 +558,7 @@ function onGenerate() {
                     {{ b.label }}
                   </el-radio-button>
                 </el-radio-group>
-                <span class="ps-note">wchble 接入中：CH582M LinkRadio + Trouble Host 实机验收后开放导出</span>
+                <span class="ps-note">wchble：CH582M LinkRadio + Trouble Host，已在实机通过 GATT 验收；导出内嵌 vendor/wchble 与 vendor/trouble-host</span>
               </div>
             </div>
             <div class="ps-row">
@@ -595,8 +610,8 @@ function onGenerate() {
                 </el-radio-group>
                 <span class="ps-note" :class="{ 'ps-runtime-warn': (store.ble.clock32k ?? 'lse') === 'lsi' }">
                   {{ (store.ble.clock32k ?? 'lse') === 'lse'
-                    ? `缺省：32.768kHz 晶振（官方模组标配），生成 ${isCh5xx ? 'ch5xx_ble::enable_lse()' : 'enable_lse()'} + SelRTCClock=0；连接建立实机已验证`
-                    : `无晶振板回退：SelRTCClock=1${isCh5xx ? ' + ch5xx_ble::set_clock32k_lsi()' : ''}；LSI 校准未移植，连接稳定性未保证（广播可用）` }}
+                    ? `wchble 首版固定外部 32.768kHz 晶振（生成 board 初始化里上电 XT32K）；连接建立实机已验证`
+                    : `无晶振板回退：wchble 未验证 LSI，导出会被生成期错误阻止` }}
                 </span>
               </div>
             </div>
@@ -618,7 +633,7 @@ function onGenerate() {
                     size="small"
                     style="width: 200px"
                     placeholder="AA:BB:CC:DD:EE:FF"
-                    @change="setCustomMac($event)"
+                    @blur="setCustomMac(macDraft)"
                   />
                   <span class="ps-note">6 段十六进制（人读序，生成 MacAddress::from_msb / ble::Config.mac_lsb）</span>
                 </template>
@@ -629,24 +644,24 @@ function onGenerate() {
               <div class="ps-value ps-ble-value">
                 <span class="ps-note">服务</span>
                 <el-input
-                  :model-value="fmtUuid(store.ble.serviceUuid16)"
+                  v-model="uuidDraft.serviceUuid16"
                   size="small"
                   style="width: 96px"
-                  @change="setUuid('serviceUuid16', $event)"
+                  @blur="setUuid('serviceUuid16', uuidDraft.serviceUuid16)"
                 />
                 <span class="ps-note">notify</span>
                 <el-input
-                  :model-value="fmtUuid(store.ble.notifyUuid16)"
+                  v-model="uuidDraft.notifyUuid16"
                   size="small"
                   style="width: 96px"
-                  @change="setUuid('notifyUuid16', $event)"
+                  @blur="setUuid('notifyUuid16', uuidDraft.notifyUuid16)"
                 />
                 <span class="ps-note">write</span>
                 <el-input
-                  :model-value="fmtUuid(store.ble.writeUuid16)"
+                  v-model="uuidDraft.writeUuid16"
                   size="small"
                   style="width: 96px"
-                  @change="setUuid('writeUuid16', $event)"
+                  @blur="setUuid('writeUuid16', uuidDraft.writeUuid16)"
                 />
               </div>
             </div>

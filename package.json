@@ -18,7 +18,8 @@
     "vendor:hal58x": "node scripts/build-hal58x-vendor.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "vendor:hal5xx": "node scripts/build-hal5xx-vendor.mjs"
+    "vendor:hal5xx": "node scripts/build-hal5xx-vendor.mjs",
+    "vendor:ble": "node scripts/build-ble-vendor.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",

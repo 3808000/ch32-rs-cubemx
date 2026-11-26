@@ -36,7 +36,7 @@ describe('BLE 外设数据声明', () => {
     expect(cap?.category).toBe('Wireless')
     expect(cap?.roles).toEqual(['peripheral', 'broadcaster', 'observer'])
     expect(cap?.backends.map((b) => b.id)).toEqual(['wchble'])
-    expect(cap?.backends.every((b) => !b.exportable)).toBe(true)
+    expect(cap?.backends.every((b) => b.exportable)).toBe(true)
     expect(cap?.interrupts).toEqual(['BLEB', 'BLEL'])
     expect(cap?.requires?.lse).toBe(true)
   })
@@ -113,20 +113,25 @@ describe('BLE 资源冲突', () => {
     expect(lse.filter((x) => x.code === 'BLE_LSI_CLOCK')).toHaveLength(0)
   })
 
-  it('backend=wchble（未开放导出）→ BLE_BACKEND_UNSUPPORTED error', () => {
-    const out = checkConflicts(config({ ble: bleConfig({ backend: 'wchble' }) }), ch582)
-    const c = out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
-    expect(c).toHaveLength(1)
-    expect(c[0].level).toBe('error')
-    expect(c[0].message).toContain('wchble')
+  it('backend=wchble 与缺省后端 → 无 BLE_BACKEND_UNSUPPORTED（已开放导出）', () => {
+    const explicit = checkConflicts(config({ ble: bleConfig({ backend: 'wchble' }) }), ch582)
+    expect(explicit.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
+    const fallback = checkConflicts(config(), ch582)
+    expect(fallback.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
   })
 
-  it('缺省后端（shim 已归档、wchble 未接通）→ BLE_BACKEND_UNSUPPORTED error', () => {
-    const out = checkConflicts(config(), ch582)
+  it('器件数据没有可导出后端 → BLE_BACKEND_UNSUPPORTED error', () => {
+    const data = {
+      ...ch582,
+      peripherals: {
+        ...ch582.peripherals,
+        ble: { ...ch582.peripherals.ble!, backends: ch582.peripherals.ble!.backends.map((b) => ({ ...b, exportable: false })) },
+      },
+    }
+    const out = checkConflicts(config(), data)
     const c = out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
     expect(c).toHaveLength(1)
     expect(c[0].level).toBe('error')
-    expect(c[0].message).toContain('归档')
   })
 
   it('BLE 关闭时资源规则不触发', () => {

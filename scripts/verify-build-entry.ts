@@ -1,6 +1,7 @@
 // verify-build 内层：在 vite-node 下运行浏览器同一份生成逻辑，输出工程到临时目录。
 // 由 scripts/verify-build.mjs 调用：npx vite-node scripts/verify-build-entry.ts -- --chip CH32V003F4P6 --out <dir>
 import fs from 'node:fs'
+import JSZip from 'jszip'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateProject } from '@/model/codegen'
@@ -43,12 +44,7 @@ const backend = argOf('--hal-backend', data.chip.halBackend ?? 'ch32-hal')
 const isCh58x = backend === 'ch58x-hal'
 const isCh5xx = backend === 'ch5xx-hal'
 
-if (ble) {
-  console.error(
-    `--ble 已停用：WCH blob shim 已归档（archive/m18-ble-shim），wchble 生成后端尚未接通（M19 19.4）`,
-  )
-  process.exit(2)
-}
+// --ble：wchble + Trouble 生成路径（M19 19.4）；角色/时钟约束由生成期错误给出。
 
 // ---- 按芯片数据自适应构造测试配置（不写死任何引脚名）----
 const ioPins = data.chip.pins.filter((p) => p.type === 'IO' && !p.special) // 排除 NRST/SWD/OSC 等特殊脚
@@ -163,8 +159,21 @@ const config: ProjectConfig = {
   peripherals: periState,
   features: { embassy: embassy || ble, debugPrint: true, ...(ble ? { ble: true } : {}) },
   hal: { rev: halRev },
-  // --ble：features.ble=true + 缺省 BLE 配置（peripheral / 出厂 MAC / 100ms / FFE0-2）
-  ...(ble ? { ble: { ...DEFAULT_BLE_CONFIG, clock32k } } : {}),
+  // --ble：features.ble=true + 可覆盖的设备名/地址/UUID（默认值用于快速回归）
+  ...(ble
+    ? {
+        ble: {
+          ...DEFAULT_BLE_CONFIG,
+          clock32k,
+          deviceName: argOf('--ble-name', 'cube-ble-582'),
+          macSource: 'custom' as const,
+          mac: argOf('--ble-mac', 'C2:11:22:33:44:55'),
+          serviceUuid16: Number.parseInt(argOf('--ble-service', '0x1234'), 16),
+          notifyUuid16: Number.parseInt(argOf('--ble-notify', '0x1235'), 16),
+          writeUuid16: Number.parseInt(argOf('--ble-write', '0x1236'), 16),
+        },
+      }
+    : {}),
 }
 
 const result = generateProject(config, data)
@@ -286,7 +295,26 @@ if (isCh58x) {
       console.error(`[verify] 缺少 ch5xx-data：${ch5xxDataDir}（ch5xx-hal build.rs 会失败）`)
     }
   }
-  // BLE shim 已归档：不再复制 vendor/ch5xx-ble（BLE 导出在生成期即阻塞）
+  // M19 19.4：BLE 工程内嵌 wchble + trouble-host。与浏览器导出共用 public/vendor/*.zip，
+  // 保证 CLI 与 Web 产物逐字节同源（先 npm run vendor:ble）。
+  if (cargoText.includes('path = "vendor/wchble"')) {
+    for (const zipName of ['wchble.zip', 'trouble-host.zip']) {
+      const zipPath = path.join(root, 'public/vendor', zipName)
+      if (!fs.existsSync(zipPath)) {
+        console.error(`[verify] 缺少 ${zipPath}（先运行 npm run vendor:ble）`)
+        process.exit(1)
+      }
+      const zip = await JSZip.loadAsync(fs.readFileSync(zipPath))
+      let n = 0
+      for (const entry of Object.values(zip.files).filter((f) => !f.dir)) {
+        const target = path.join(out, 'vendor', entry.name)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, await entry.async('nodebuffer'))
+        n++
+      }
+      console.log(`[verify] vendor/${zipName.replace('.zip', '')}：${n} 个文件 ← public/vendor/${zipName}`)
+    }
+  }
 } else if (halDir && fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch32-hal"')) {
   fs.cpSync(halDir, path.join(out, 'vendor/ch32-hal'), {
     recursive: true,

@@ -23,9 +23,25 @@ ch5xx-hal = { git = "<%- halGit %>", rev = "<%- halRev %>", default-features = f
 <% } -%>
 # ch5xx-hal 不 re-export entry：qingke-rt 必须是直接依赖（0.8.4 与 HAL 同代）
 qingke-rt = { version = "0.8.4", features = ["highcode"] }
+<% if (!ble) { -%>
 panic-halt = "1.0"
+<% } -%>
 # SPI 的 MODE_0/MODE_3 常量来自 embedded-hal 1.0（Config.mode 的类型）
 embedded-hal = "1.0"
+<% if (ble) { -%>
+# M19 19.4：wchble 负责 RF/LL/软 HCI，Trouble Host 负责 GAP/ATT/GATT；无 WCH BLE 二进制。
+# 两个 crate 由导出层内嵌到 vendor/（源码 + 生成清单，离线可构建）。
+wchble = { path = "vendor/wchble", features = ["ch583", "controller-single-link", "link-flash", "small-hci-buffers", "crypto-flash"] }
+trouble-host = { path = "vendor/trouble-host", default-features = false, features = ["peripheral", "gatt", "default-packet-pool"] }
+embassy-sync = "0.8"
+embassy-time = { version = "0.5.1", default-features = false, features = ["tick-hz-1_000_000"] }
+embassy-time-driver = "0.2"
+embassy-futures = "0.1"
+heapless = "0.9"
+static_cell = "2.1"
+critical-section = "1.2"
+portable-atomic = { version = "1.11", features = ["critical-section"] }
+<% } -%>
 <% if (embassy) { -%>
 embassy-executor = { version = "0.10.0", features = ["platform-riscv32", "executor-thread", "portable-atomic"] }
 embassy-time = { version = "0.5.1", features = ["tick-hz-1_000_000"] }

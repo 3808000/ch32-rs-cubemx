@@ -10,11 +10,22 @@ export const MAIN_RS_TPL = `// 由 ch32-rs-CubeMX 生成 —— 本文件为用�
 #![feature(impl_trait_in_assoc_type)]
 <% } -%>
 
+<% if (ble) { -%>
+// BLE 档：panic handler 与启动接线都在生成区（src/generated/ble.rs）。
+use ch5xx_hal as hal;
+<% } else { -%>
 use {ch5xx_hal as hal, panic_halt as _};
+<% } -%>
 
 mod generated;
 
-<% if (embassy) { -%>
+<% if (ble) { -%>
+#[qingke_rt::entry]
+fn main() -> ! {
+    // 板级初始化（80MHz + 外部 32.768kHz）、射频/链路与 Trouble Host 都在生成区。
+    generated::ble::start()
+}
+<% } else if (embassy) { -%>
 #[embassy_executor::main(entry = "qingke_rt::entry")]
 async fn main(_spawner: embassy_executor::Spawner) -> ! {
     let p = <% if (clockUsed) { %>hal::init(hal::Config { rcc: generated::clock::config() })<% } else { %>hal::init(hal::Config::default())<% } %>;

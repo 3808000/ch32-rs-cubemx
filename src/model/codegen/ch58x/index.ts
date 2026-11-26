@@ -57,7 +57,7 @@ export function generateCh58xProject(
       code: 'BLE_BACKEND_UNSUPPORTED',
       level: 'error',
       message:
-        'WCH blob shim（LIBCH58xBLE.a）已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
+        'BLE 只随 ch5xx-hal 后端导出（wchble + Trouble）；legacy ch58x-hal 的 BLE 路径（LIBCH58xBLE.a）已归档（archive/m18-ble-shim）',
     })
   }
 

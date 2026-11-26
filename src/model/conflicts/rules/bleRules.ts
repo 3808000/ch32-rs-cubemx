@@ -98,7 +98,7 @@ export function runBleRules(ctx: ConflictContext): void {
       push({
         code: 'BLE_BACKEND_UNSUPPORTED',
         level: 'error',
-        message: `BLE 生成后端${wanted}当前不可导出：WCH blob shim 已归档，wchble 待 M19 19.4 接通；暂时无法导出 BLE 工程`,
+        message: `器件数据中没有可导出的 BLE 后端${wanted}；WCH blob shim 已归档，请检查 peripherals.json 的 ble.backends`,
       })
     } else if (ble.backend) {
       const backend = cap.backends.find((b) => b.id === ble.backend)

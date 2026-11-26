@@ -9,6 +9,11 @@
 // - 导出结束写回 manifest（ZIP 与目录导出都写），便于下次跨会话比较。
 import JSZip from 'jszip'
 import {
+  BLE_VENDOR_SCRIPT,
+  TROUBLE_VENDOR_ZIP,
+  WCHBLE_VENDOR_ZIP,
+} from '@/model/codegen/ch5xx/bleVendor'
+import {
   MANIFEST_PATH,
   buildManifest,
   classifyFileGroup,
@@ -81,6 +86,7 @@ export function backendVendorZip(backend?: string): string {
 function vendorScriptFor(zipName: string): string {
   if (zipName === 'ch58x-hal.zip') return 'vendor:hal58x'
   if (zipName === 'ch5xx-hal.zip') return 'vendor:hal5xx'
+  if (zipName === WCHBLE_VENDOR_ZIP || zipName === TROUBLE_VENDOR_ZIP) return BLE_VENDOR_SCRIPT
   return 'vendor:hal'
 }
 
@@ -122,11 +128,10 @@ export async function prepareExport(
     // M11/M17：按 HAL 后端选 zip（ch32-hal / ch58x-hal / ch5xx-hal）
     await extractZip(backendVendorZip(backend))
   }
-  // D1/D3：ch5xx BLE 档必须内嵌 shim（Cargo 始终 path 依赖；vendorHal 关闭也要带）
-  if (backend === 'ch5xx-hal' && (config.features?.ble ?? false)) {
-    throw new ExportBlockedError(
-      'WCH blob shim 已归档（archive/m18-ble-shim）；wchble 生成后端尚未接通（M19 19.4），当前无法导出 BLE 工程',
-    )
+  // M19 19.4：BLE 工程始终 path 依赖 vendor/wchble 与 vendor/trouble-host（含 host-macros）。
+  // 两个 zip 由 npm run vendor:ble 生成，浏览器 ZIP 与 CLI 使用同一份字节。
+  if (config.features?.ble ?? false) {
+    for (const zip of [WCHBLE_VENDOR_ZIP, TROUBLE_VENDOR_ZIP]) await extractZip(zip)
   }
   return { files, vendorEntries, snapshot, config }
 }

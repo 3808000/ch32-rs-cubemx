@@ -27,6 +27,7 @@ export function renderSkeletonFiles(
   data: DeviceData,
   sel: CodegenSelection,
   tier: Ch5xxTier,
+  ble = false,
 ): GeneratedFile[] {
   if (!sel.projectSkeleton) {
     // 骨架未勾选时仍可单独生成 IDE 配置（.vscode 与骨架解耦）
@@ -45,6 +46,7 @@ export function renderSkeletonFiles(
         halRev: CH5XX_HAL_REV,
         halFeatures: halFeaturesOf(tier, halChipFeature(data)),
         embassy,
+        ble,
         embassyGit: EMBASSY_GIT,
         embassyRev: EMBASSY_GIT_REV,
       }),
@@ -55,7 +57,7 @@ export function renderSkeletonFiles(
     },
     {
       path: '.cargo/config.toml',
-      content: render(T.CARGO_CONFIG_TPL, { target: data.chip.target }),
+      content: render(T.CARGO_CONFIG_TPL, { target: data.chip.target, ble }),
     },
     // D2：ch5xx 工程需要自己的 build.rs（ch58x 没有）
     { path: 'build.rs', content: T.BUILD_RS_TPL },

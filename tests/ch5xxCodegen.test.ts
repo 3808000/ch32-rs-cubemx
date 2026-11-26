@@ -14,7 +14,7 @@ import type {
   PinMode,
   ProjectConfig,
 } from '@/model/types'
-import { DEFAULT_SELECTION } from '@/model/types'
+import { DEFAULT_BLE_CONFIG, DEFAULT_SELECTION } from '@/model/types'
 import { getDeviceData } from '@/model/device'
 import { mergeClockConfig } from '@/model/clock'
 import { generateProject, resolveHalBackend } from '@/model/codegen'
@@ -244,28 +244,61 @@ describe('骨架（D2）', () => {
     }
   })
 
-  it('BLE 请求（shim 已归档）→ 阻塞导出，不再产出 ch5xx-ble 依赖', () => {
+  it('BLE（wchble 后端）→ 生成 ble/board/diag 与 vendor 依赖', () => {
     const cfg = baseConfig({
       features: { embassy: true, debugPrint: false, ble: true },
       ble: {
         role: 'peripheral',
         deviceName: 'CH582M',
         advIntervalMs: 100,
-        macSource: 'factory',
+        macSource: 'custom',
+        mac: 'AA:BB:CC:DD:EE:FF',
         serviceUuid16: 0xffe0,
         notifyUuid16: 0xffe1,
         writeUuid16: 0xffe2,
         scanMs: 3000,
         activeScan: false,
+        clock32k: 'lse',
       },
     })
     const r = gen(cfg)
-    expect(r.files).toEqual([])
-    const e = r.errors.find((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
-    expect(e).toBeDefined()
-    expect(e!.level).toBe('error')
-    expect(e!.message).toContain('归档')
-    expect(e!.message).toContain('wchble')
+    expect(r.errors).toEqual([])
+    const paths = r.files.map((f) => f.path)
+    expect(paths).toContain('src/generated/ble.rs')
+    expect(paths).toContain('src/generated/board.rs')
+    expect(paths).toContain('src/generated/diag.rs')
+    const cargo = contentOf(r, 'Cargo.toml')
+    expect(cargo).toContain('wchble = { path = "vendor/wchble"')
+    expect(cargo).toContain('trouble-host = { path = "vendor/trouble-host"')
+    expect(cargo).not.toContain('panic-halt')
+    expect(cargo).not.toContain('ch5xx-ble')
+    const ble = contentOf(r, 'src/generated/ble.rs')
+    expect(ble).toContain('const ADDRESS: [u8; 6] = [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa]')
+    expect(ble).toContain('DEVICE_NAME: &str = "CH582M"')
+    expect(ble).toContain('SERVICE_UUID: u16 = 0xFFE0')
+    expect(ble).toContain('ADV_INTERVAL_MS: u64 = 100')
+    expect(ble).toContain('0x09, 0x43, 0x48, 0x35, 0x38, 0x32, 0x4d')
+    const config = contentOf(r, '.cargo/config.toml')
+    expect(config).toContain('TROUBLE_HOST_DEFAULT_PACKET_POOL_MTU')
+  })
+
+  it('BLE 非 peripheral / LSI → 生成期错误', () => {
+    const observer = gen(
+      baseConfig({
+        features: { embassy: true, debugPrint: false, ble: true },
+        ble: { ...DEFAULT_BLE_CONFIG, role: 'observer' },
+      }),
+    )
+    expect(observer.files).toEqual([])
+    expect(observer.errors.some((e) => e.code === 'BLE_ROLE_UNSUPPORTED')).toBe(true)
+    const lsi = gen(
+      baseConfig({
+        features: { embassy: true, debugPrint: false, ble: true },
+        ble: { ...DEFAULT_BLE_CONFIG, clock32k: 'lsi' },
+      }),
+    )
+    expect(lsi.files).toEqual([])
+    expect(lsi.errors.some((e) => e.level === 'error')).toBe(true)
   })
 
   it('git 模式守卫：vendorHal=false → TARGET_FEATURE_UNSUPPORTED，消息含 ch5xx-data', () => {
