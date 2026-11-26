@@ -2,6 +2,7 @@
 // 只做纯计算与渲染：从 BleConfig 得到广播数据、静态随机地址、GATT UUID 与间隔，
 // 渲染 src/generated/{ble,board,diag}.rs。校验失败返回 error（阻止导出）。
 import type { Conflict, GeneratedFile, ProjectConfig } from '@/model/types'
+import { BLE_STATIC_ADDRESS_HINT, parseBleStaticAddress } from '@/model/conflicts/rules/bleRules'
 import { DEFAULT_BLE_CONFIG, DEFAULT_WCHBLE_ADDRESS } from '@/model/types/project'
 import { render } from '../render'
 import { BLE_BOARD_RS_TPL, BLE_DIAG_RS_TPL, BLE_RS_TPL } from './templates/bleRs'
@@ -30,13 +31,6 @@ export interface BlePlan {
   valueMax: number
   attributeCount: number
   notes: string[]
-}
-
-function parseMac(text: string): number[] | null {
-  const parts = text.trim().split(/[:-]/)
-  if (parts.length !== 6 || parts.some((p) => !/^[0-9a-f]{2}$/i.test(p))) return null
-  // 人读序 MSB→LSB；链路层按 LSB first 存放。
-  return parts.map((p) => Number.parseInt(p, 16)).reverse()
 }
 
 function tlv(type: number, payload: number[]): number[] {
@@ -82,12 +76,12 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
 
   let address: number[]
   if (ble.macSource === 'custom') {
-    const parsed = parseMac(ble.mac ?? '')
-    if (!parsed) return { error: `自定义 MAC「${ble.mac ?? ''}」格式非法：需 6 段十六进制` }
+    const parsed = parseBleStaticAddress(ble.mac)
+    if (!parsed) return { code: 'BLE_MAC_INVALID', error: `自定义 MAC「${ble.mac ?? ''}」无效。${BLE_STATIC_ADDRESS_HINT}` }
     address = parsed
   } else {
     // wchble 不读取 ISP ROM 的出厂 MAC；缺省用固定静态随机地址，并诚实标注。
-    address = parseMac(DEFAULT_WCHBLE_ADDRESS)!
+    address = parseBleStaticAddress(DEFAULT_WCHBLE_ADDRESS)!
     notes.push(`已使用固定测试地址 ${DEFAULT_WCHBLE_ADDRESS}，多板运行请为每板设置自定义地址`)
   }
 

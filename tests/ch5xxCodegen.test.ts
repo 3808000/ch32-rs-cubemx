@@ -253,7 +253,7 @@ describe('骨架（D2）', () => {
         deviceName: 'CH582M',
         advIntervalMs: 100,
         macSource: 'custom',
-        mac: 'AA:BB:CC:DD:EE:FF',
+        mac: 'CA:BB:CC:DD:EE:FF',
         serviceUuid16: 0xffe0,
         notifyUuid16: 0xffe1,
         writeUuid16: 0xffe2,
@@ -274,7 +274,7 @@ describe('骨架（D2）', () => {
     expect(cargo).not.toContain('panic-halt')
     expect(cargo).not.toContain('ch5xx-ble')
     const ble = contentOf(r, 'src/generated/ble.rs')
-    expect(ble).toContain('const ADDRESS: [u8; 6] = [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa]')
+    expect(ble).toContain('const ADDRESS: [u8; 6] = [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xca]')
     expect(ble).toContain('DEVICE_NAME: &str = "CH582M"')
     expect(ble).toContain('board::init_with_rcc(clock::config())')
     expect(ble).toContain('generated::init(peripherals)')

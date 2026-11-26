@@ -179,7 +179,7 @@ describe('BLE_MAC_INVALID', () => {
     const c = byCode(out, 'BLE_MAC_INVALID')
     expect(c).toHaveLength(1)
     expect(c[0].level).toBe('error')
-    expect(c[0].message).toContain('AA:BB:CC:DD:EE:FF')
+    expect(c[0].message).toContain('C2:11:22:33:44:55')
   })
 
   it('正：custom 但 mac 缺失 → error', () => {
@@ -195,17 +195,17 @@ describe('BLE_MAC_INVALID', () => {
     expect(byCode(out, 'BLE_MAC_INVALID')).toHaveLength(1)
   })
 
-  it('反：custom + AA:BB:CC:DD:EE:FF → 无错误', () => {
+  it('反：custom + CA:BB:CC:DD:EE:FF → 无错误', () => {
     const out = checkConflicts(
-      makeConfig({ bleConfig: ble({ macSource: 'custom', mac: 'AA:BB:CC:DD:EE:FF' }) }),
+      makeConfig({ bleConfig: ble({ macSource: 'custom', mac: 'CA:BB:CC:DD:EE:FF' }) }),
       data,
     )
     expect(byCode(out, 'BLE_MAC_INVALID')).toHaveLength(0)
   })
 
-  it('反：custom + 小写/短横线格式 aa-bb-cc-dd-ee-ff → 无错误', () => {
+  it('反：custom + 小写/短横线格式 ca-bb-cc-dd-ee-ff → 无错误', () => {
     const out = checkConflicts(
-      makeConfig({ bleConfig: ble({ macSource: 'custom', mac: 'aa-bb-cc-dd-ee-ff' }) }),
+      makeConfig({ bleConfig: ble({ macSource: 'custom', mac: 'ca-bb-cc-dd-ee-ff' }) }),
       data,
     )
     expect(byCode(out, 'BLE_MAC_INVALID')).toHaveLength(0)

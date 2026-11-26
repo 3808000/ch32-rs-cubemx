@@ -58,11 +58,23 @@ function scanRspPayloadBytes(role: BleConfig['role'], nameBytes: number): number
   return 0
 }
 
-/** 自定义 MAC 校验：6 段十六进制，允许 `:` 或 `-` 分隔（人读序 AA:BB:CC:DD:EE:FF）。 */
-export function isValidBleMac(mac: string | undefined): boolean {
-  if (typeof mac !== 'string') return false
-  return /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i.test(mac.trim())
+/** 解析静态随机地址，返回 HCI 低字节在前的顺序。 */
+export function parseBleStaticAddress(mac: string | undefined): number[] | null {
+  const text = mac?.trim()
+  if (!text || !/^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i.test(text)) return null
+  const address = text.split(/[:-]/).map((byte) => Number.parseInt(byte, 16))
+  if ((address[0] & 0xc0) !== 0xc0) return null
+  const randomHigh = address[0] & 0x3f
+  const tail = address.slice(1)
+  if (
+    (randomHigh === 0 && tail.every((byte) => byte === 0)) ||
+    (randomHigh === 0x3f && tail.every((byte) => byte === 0xff))
+  ) return null
+  return address.reverse()
 }
+
+export const BLE_STATIC_ADDRESS_HINT =
+  '请输入静态随机地址（人读序首字节 C0–FF，随机位须同时含 0 和 1），例如 C2:11:22:33:44:55'
 
 export function runBleRules(ctx: ConflictContext): void {
   const { config, data, pins, push } = ctx
@@ -185,12 +197,12 @@ export function runBleRules(ctx: ConflictContext): void {
     })
   }
 
-  // ---- 自定义 MAC：macSource=custom 时必须是 6 段十六进制 ----
-  if (ble.macSource === 'custom' && !isValidBleMac(ble.mac)) {
+  // ---- 自定义 MAC 必须能用作静态随机地址 ----
+  if (ble.macSource === 'custom' && !parseBleStaticAddress(ble.mac)) {
     push({
       code: 'BLE_MAC_INVALID',
       level: 'error',
-      message: `自定义 MAC「${ble.mac ?? ''}」格式非法：需 6 段十六进制（如 AA:BB:CC:DD:EE:FF）`,
+      message: `自定义 MAC「${ble.mac ?? ''}」无效。${BLE_STATIC_ADDRESS_HINT}`,
     })
   }
 }

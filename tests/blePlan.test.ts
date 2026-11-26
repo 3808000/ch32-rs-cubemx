@@ -47,17 +47,21 @@ describe('planBle：广播与地址', () => {
   })
 
   it('自定义 MAC 反转为 LSB first；缺省用固定静态地址', () => {
-    const custom = planBle(config({}, { macSource: 'custom', mac: 'AA:BB:CC:DD:EE:FF' }))
-    expect(custom.plan!.address).toEqual([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa])
+    const custom = planBle(config({}, { macSource: 'custom', mac: 'CA:BB:CC:DD:EE:FF' }))
+    expect(custom.plan!.address).toEqual([0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xca])
     const factory = planBle(config({}, { macSource: 'factory' }))
     expect(factory.plan!.address).toEqual([0x03, 0x02, 0x58, 0xee, 0xff, 0xc1])
     expect(factory.plan!.notes.join(' ')).toContain('固定测试地址 C1:FF:EE:58:02:03')
   })
 
-  it('非法自定义 MAC → 错误', () => {
-    const { error } = planBle(config({}, { macSource: 'custom', mac: 'zz:11' }))
-    expect(error).toContain('MAC')
-  })
+  it.each(['zz:11', 'A2:11:22:33:44:55', 'C0:00:00:00:00:00', 'FF:FF:FF:FF:FF:FF'])(
+    '非法静态随机地址 %s → 错误',
+    (mac) => {
+      const { code, error } = planBle(config({}, { macSource: 'custom', mac }))
+      expect(code).toBe('BLE_MAC_INVALID')
+      expect(error).toContain('静态随机地址')
+    },
+  )
 })
 
 describe('planBle：拒绝路径', () => {

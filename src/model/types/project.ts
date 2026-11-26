@@ -105,7 +105,7 @@ export interface BleConfig {
   advIntervalMs: number
   /** MAC 来源：factory=出厂 ROM（use_factory_mac_address）/ custom / default=HAL 固定 11:22:33:44:55:66 */
   macSource: 'factory' | 'custom' | 'default'
-  /** 自定义 MAC，人读序 AA:BB:CC:DD:EE:FF（生成 MacAddress::from_msb） */
+  /** 自定义静态随机地址，人读序 C2:11:22:33:44:55 */
   mac?: string
   /** peripheral 简单 GATT 服务 UUID16（服务 / notify 特征 / write 特征） */
   serviceUuid16: number
