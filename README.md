@@ -15,7 +15,7 @@
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
-- **BLE 配置（CH582M）**：Peripherals → Wireless/BLE 单实例工作区，数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、静态随机地址、UUID16 等参数。导出走 **`wchble`（RF/LL/软 HCI）+ Trouble Host（GAP/ATT/GATT）**，无任何 WCH BLE 二进制；WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)）。首版只导出 peripheral + ch5xx-hal + 外部 32.768 kHz；导出包内嵌 `vendor/wchble`、`vendor/trouble-host`、`vendor/host-macros`，可离线构建。
+- **BLE 配置（CH582M）**：Peripherals → Wireless/BLE 单实例工作区，数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、静态随机地址、UUID16 等参数。导出走 **`wchble`（RF/LL/软 HCI）+ Trouble Host（GAP/ATT/GATT）**，无任何 WCH BLE 二进制；WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)）。首版只导出 peripheral + ch5xx-hal + 80 MHz 系统时钟 + 外部 32.768 kHz；导出包内嵌 `vendor/wchble`、`vendor/trouble-host`、`vendor/host-macros`，依赖缓存齐备时可离线构建。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
 - **代码生成**：`src/generated/**` 每次导出整体重写，`src/main.rs` 永不覆盖；导出工程内嵌完整 vendor HAL 并以 path 依赖引用；H417 生成双核 Cargo workspace；导出前有冲突预览与逐文件决议，保留用户手改内容。
 - **工程回读与管理**：`cube.json` 导入/导出可往返编辑；桌面端磁盘工程库、自动保存、最近工程、全局撤销/重做、Monaco 只读预览与 diff、HTML 单文件报告、可选 VS Code 配置。
@@ -35,7 +35,7 @@
 
 说明：CH582M 编译目标刻意选用 `riscv32imc`，以规避其 QingKe 原子指令缺陷（上游认可的回退路径），不属于数据错误。芯片差异由 `data/devices/<chip>/` 下的 JSON 数据表达，新增同族芯片以数据接入为主。
 
-说明（M17/M19）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），可在 Project settings 切回 legacy ch58x-hal。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**：其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`，纯 git rev 依赖会直接 panic。ch5xx 档使用 nightly + `build-std=["core"]`（需要 `rust-src`），legacy 档仍为 stable。**BLE 说明**：`ch5xx-ble` shim 与 CH58x BLE 生成路径已归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），BLE 生成后端只保留 `wchble`（Trouble Host，无 blob），待 M19 19.4 接通后才开放导出；在此之前 BLE 工程会被生成期错误阻止。
+说明（M17/M19）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），可在 Project settings 切回 legacy ch58x-hal。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**：其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`，纯 git rev 依赖会直接 panic。ch5xx 档使用 nightly + `build-std=["core"]`（需要 `rust-src`），legacy 档仍为 stable。**BLE 说明**：`ch5xx-ble` shim 与 CH58x BLE 生成路径已归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），BLE 导出使用 `wchble` 与 Trouble Host。
 
 ## 截图
 
@@ -93,7 +93,7 @@ M18 的原始对照与许可评估见 [M18 spike](docs/m18-cleanroom-spike.md)�
 
 ## CH582M BLE 外设接入（M19）
 
-CubeMX 已在 Project Settings 提供 BLE 配置，Peripherals 现已包含 **Wireless → BLE** 数据驱动实例（启停、GAP/32K/MAC/UUID 与后端/资源展示；wchble 导出仍标为接入中）。M19 的新增外设及 Rust 导出接入以 `wchble` 和 Trouble Host 为实现路径，面向 CH582M。[M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)
+在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检会检查 80 MHz 系统时钟、外部 32.768 kHz 晶振、静态随机地址及 UART1／PA9 占用。原目录切换 BLE 时，如入口需调整，先按提示迁移 `src/main.rs` 再重新生成。[M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)
 
 [wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 提供 CH582M LE 1M 射频基础。连接验收使用 `wchble` 的 CH582M 示例。`ble-native/` 已退役，原有实机与许可记录见 [历史基线](docs/m19-native-ble-baseline.md)。
 

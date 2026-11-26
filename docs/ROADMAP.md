@@ -377,18 +377,18 @@
 ## M19（v0.19）CH582M BLE 外设正式接入（2026-11-24）
 
 > **产品目标**。在 CubeMX 的 Peripherals 中启用和配置 BLE，保存、预览、导出并把生成固件烧到 CH582M。首版新增外设和导出接入 `wchble` 与 Trouble Host，使用无 WCH BLE blob 的 CH582M 路径。完整范围、工作量和门禁见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
-> **当前基线**。CubeMX 已有设置页、配置持久化、冲突校验与 Peripherals → Wireless/BLE 外设入口。WCH blob shim 与 CH58x BLE 生成路径已归档，BLE 导出将在 19.4 验收后开放。本地 `wchble` 已通过 19.2 的 30 分钟 ACL 与监督恢复，以及 19.3 的 Trouble GATT 实机验收。[wchble 射频 PR #34](https://github.com/ch32-rs/wchble/pull/34) · [M18 shim 归档](../archive/m18-ble-shim/README.md) · [自研 A–D 历史基线](m19-native-ble-baseline.md)
+> **当前基线**。CubeMX 可从 Peripherals → Wireless/BLE 配置并导出 CH582M 的 `wchble` Peripheral 工程。首版配置采用 80 MHz 系统时钟和外部 32.768 kHz 晶振。WCH blob shim 与 CH58x BLE 生成路径已归档。[wchble 射频 PR #34](https://github.com/ch32-rs/wchble/pull/34) · [M18 shim 归档](../archive/m18-ble-shim/README.md) · [自研 A–D 历史基线](m19-native-ble-baseline.md)
 
 | # | 交付 | 验收 |
 |---|---|---|
-| 19.0 | `wchble` CH582M 1M 轮询 RF PR | 最终 ELF 校验烧录，BlueZ 发现广播，三信道收到受控对端，提交上游评审 |
-| 19.1 | CubeMX BLE 外设入口（与 `wchble` 导出联调） | ✅ 数据声明、列表、工作区、启停、冲突与浏览器验收（2026-11-26）。⏳ 生成工程的 CH582M GATT 实机联调随 19.4 验收。 |
+| 19.0 | `wchble` CH582M 1M 轮询 RF PR | ✅ 最终 ELF 校验烧录，BlueZ 发现广播，三信道收到受控对端。PR #34 已提交，等待上游合并。 |
+| 19.1 | CubeMX BLE 外设入口（与 `wchble` 导出联调） | ✅ 外设工作区、配置往返、启停、冲突与浏览器导出已验收。浏览器 ZIP 生成固件已通过 CH582M GATT 实机验证（2026-11-26）。 |
 | 19.2 | CH582M `LinkRadio` 与 LLE 调度 | ✅ 1800.06 s 空闲 ACL + silence 注入 `closed=0x08` + 重连 10.01 s（2026-11-26）；late 4.8%/retry 53.5% 记录 |
 | 19.3 | 软 HCI、Trouble GATT 与 RAM | ✅ 本地 `wchble` 示例连续两轮通过 ATT MTU 64、长短写入、回读、通知与重连，实测 SRAM 余量 1,084 B（2026-11-26）。 |
-| 19.4 | CubeMX 可选无 blob 后端 | ⏳ 后端字段、能力校验与 UI 选择已完成。接入固定的 `wchble` 与 Trouble 修订、生成模板、依赖打包、独立导出构建及实机门禁。 |
+| 19.4 | CubeMX 可选无 blob 后端 | ✅ ZIP、目录和 CLI 独立构建通过。浏览器导出固件在 CH582M 上通过 GATT、1800.23 s 空闲 ACL、监督超时和重连，实测 SRAM 余量 1,516 B（2026-11-26）。 |
 | 19.5 | 默认后端切换评估 | 配对与绑定重连、受保护 GATT、跨端兼容、资源余量及显式迁移回退 |
 
-当前联合推进 19.1 和 19.4，目标是从 CubeMX 启用 BLE 后，独立构建并烧录导出的 CH582M 工程。
+19.0–19.4 本地交付已验收，最终镜像及验证记录见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md#194-最终导出镜像2026-11-26)。
 
 ---
 

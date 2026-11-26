@@ -1,16 +1,16 @@
 # M19 CH582M BLE 外设正式接入契约
 
-更新于 2026-11-26。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。**WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档**（[archive/m18-ble-shim](../archive/m18-ble-shim/README.md)）：旧 `cube.json` 的 BLE 段仍可解析，但 `ble.backend: "shim"` 被忽略，BLE 工程在 wchble 后端接通前一律阻塞导出。
+更新于 2026-11-26。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。**WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档**（[archive/m18-ble-shim](../archive/m18-ble-shim/README.md)）：旧 `cube.json` 的 BLE 段仍可解析，`ble.backend: "shim"` 被忽略。CH582M 可选 `wchble` 后端已接通导出。
 
 ## 1. 当前基线与剩余距离
 
 | 层次 | 已有证据 | 剩余缺口 |
 |---|---|---|
-| CubeMX 产品 | Peripherals 已有 Wireless → BLE 和单实例工作区，复用 Project Settings、`BleConfig`、工程往返与冲突校验。 | 接入 `wchble` 生成模板和依赖打包，验证独立路径中的 ZIP／目录／CLI 导出，从导出的工程构建并烧录验收。 |
+| CubeMX 产品 | Wireless → BLE 工作区及 `wchble` 导出已接通。ZIP、目录和 CLI 生成工程在独立路径构建，浏览器产物已在 CH582M 上验收 GATT。 | 19.5 评估配对、跨端兼容、混合负载和默认切换。 |
 | CH582M 自研归档 | `ble-native` 曾验证双向射频、1800.03 s 空闲连接及 ATT MTU 64 的读写和通知。Legacy 与 LE Secure Connections 各有原型实机记录。 | `ble-native/` 已退役，历史实现、许可和实机记录供查阅。验收运行 `wchble` 示例与其宿主工具。 |
-| `wchble` | CH582M 1M 轮询 RF 已提交 [上游 PR #34](https://github.com/ch32-rs/wchble/pull/34)。本地 `ch582-m19-main` 分支已通过 CH582M 30 分钟空闲 ACL、监督恢复和 Trouble GATT。 | 固定 CubeMX 需要的 CH582M 初始化与服务接口及依赖修订。CH583M 还待实机验证。 |
+| `wchble` | CH582M 1M 轮询 RF 已提交 [上游 PR #34](https://github.com/ch32-rs/wchble/pull/34)。本地 `ch582-m19-main` 分支已通过 CH582M 30 分钟空闲 ACL、监督恢复和 Trouble GATT。 | PR #34 等待上游合并。CH583M 实机能力单独验证。 |
 
-> 19.2 和 19.3 的板级示例已通过。下一步联合验收 19.1 和 19.4 的 CubeMX 外设入口与代码导出。默认切换按安全、兼容和 RAM 证据决定。
+> 19.0–19.4 已完成本地交付验收。CubeMX 的 CH582M 可选后端通过浏览器导出、独立构建和实机复测。默认切换按 19.5 的安全、兼容和 RAM 证据决定。
 
 自研 D1–D9 的实现、许可及历史证据见 [CH582 原生 BLE 基线](m19-native-ble-baseline.md)。M18 关于全栈重写和厂商二进制分发的评估见 [M18 spike](m18-cleanroom-spike.md)。PR #34 的范围是基于公开 iSLER 的 RF 实现及示例，保留第三方 MIT 通知。
 
@@ -18,7 +18,7 @@
 
 - **首版外设入口**覆盖 CH582M，复用已有配置字段，新增生成路径接入 `wchble`。外设列表、工作区、Project Settings 与代码预览读取同一份 `features.ble`、`BleConfig`。旧工程导入和导出的字段含义、旧 `halBackend` 缺省回落规则一并保留。启用和停用 BLE 要刷新工程状态、冲突和代码预览。
 - **器件能力来自数据**。BLE 作为无 AF 分配的片上外设，CH582M 数据描述实例、可用后端及资源。`ANT`、32 MHz HSE 和 LSE 晶振按固定用途处理。BLEL、BLEB、LLE TMR 和 DMA scratch 按所选后端实际占用报告，避免用户重复配置或禁用必需资源。构建判据覆盖 32K 源、时钟冲突、MAC 地址类型、UTF-8 广播长度和 UUID 约束。
-- **无 blob 首版**为 CH582M、外部 32.768 kHz、LE 1M legacy、单连接 Peripheral、生成的 GATT 示例服务。用 `ch5xx-hal` 初始化板级资源，`wchble` 负责 RF／LL／软 HCI，Trouble Host 负责 GAP／L2CAP／ATT／GATT／SMP。`backends` 数据只声明 `wchble`（`exportable:false`）；Broadcaster、Observer 仍保留在配置模型与校验中，待 wchble 覆盖后再开放导出。
+- **无 blob 首版**为 CH582M、系统时钟 80 MHz、外部 32.768 kHz、LE 1M legacy、单连接 Peripheral、生成的 GATT 示例服务。用 `ch5xx-hal` 初始化板级资源，`wchble` 负责 RF／LL／软 HCI，Trouble Host 负责 GAP／L2CAP／ATT／GATT／SMP。`backends` 数据只声明 `wchble`（`exportable:true`）；Broadcaster、Observer 仍保留在配置模型与校验中，待 wchble 覆盖后再开放导出。
 - **生成接口和版本**。复用现有 BLE 参数计划和生成流程，为 `wchble` 路径生成运行时与服务适配。首次导出包含启动接线。重复导出更新 `src/generated/**`，保留用户的 `src/main.rs`；从旧 shim 切换需要改动用户入口时，生成报告给出迁移接线并让用户显式应用。`BleConfig` 如新增后端选择字段，缺省解析为当前行为，已有工程显式迁移。
 - **依赖可复现**。锁定经实测的 `wchble`、Trouble、HAL 与 metapac 修订。产品导出在干净路径按同一依赖清单构建。预览可以固定到 PR 或 fork 的已验证提交，正式默认发布使用已合入上游的修订或项目明确维护的固定版本。现有兼容路径继续单独验证；无 blob ELF 以依赖图、链接映射和符号检查证明其依赖边界。
 
@@ -26,19 +26,19 @@
 
 | 里程碑 | 交付与责任范围 | 退出门禁 |
 |---|---|---|
-| **19.0 射频贡献** | 已提交 [wchble #34](https://github.com/ch32-rs/wchble/pull/34)。提交含三点调谐、轮询 DMA、停止确认、校准超时及可复现 smoke。 | PR 等待上游评审。留存最终 ELF 哈希、UART、独立 BlueZ 发现与逐信道 RX；硬件异常路径与逐信道 TX 时间继续单列。 |
-| **19.1 CubeMX 外设入口** | 在设备数据声明 BLE 实例和兼容路径。接入 Peripherals 列表、启用/停用、单实例工作区、状态、冲突和预览。复用设置页现有字段，与 19.4 的 `wchble` 生成链联调。 | CH582M 新旧工程往返；未支持的芯片不显示入口；停用后的导出移除 BLE；浏览器实际 ZIP 或目录导出、构建并烧录，用 BlueZ 验证 FFE0/FFE1/FFE2 发现、读写、通知与断连后恢复广播。 |
+| **19.0 射频贡献** | 已提交 [wchble #34](https://github.com/ch32-rs/wchble/pull/34)。提交含三点调谐、轮询 DMA、停止确认、校准超时及可复现 smoke。 | ✅ 留存最终 ELF 哈希、UART、独立 BlueZ 发现与逐信道 RX，PR 等待上游合并。硬件异常路径与逐信道 TX 时间继续单列。 |
+| **19.1 CubeMX 外设入口** | 在设备数据声明 BLE 实例和兼容路径。接入 Peripherals 列表、启用/停用、单实例工作区、状态、冲突和预览。复用设置页现有字段，与 19.4 的 `wchble` 生成链联调。 | ✅ CH582M 新旧工程往返，入口按器件能力显示，停用后的导出移除 BLE。用浏览器 ZIP 构建并烧录 CH582M，BlueZ 验证生成的服务发现、读写、通知与重连。 |
 | **19.2 CH582M 连接控制器** | 将现有 2 MHz LLE 计数、TMR0/1 时基、TMR2 截止、RX 捕获和 BLEL 接入 `LinkRadio` 与单连接引擎。以 1250 个计数表达 625 µs，保持半微秒时间戳分辨率及跨回绕计算。 | ✅ 1800.06 s 空闲 ACL PASS（late 4.8%、retry 53.5% 记录）；silence-test 注入 `closed=0x08` 后重连 10.01 s PASS（2026-11-26） |
 | **19.3 上层服务与资源** | 将单连接控制器接软 HCI 与 Trouble Host，确定可构建的板级运行配置及 GATT 服务接口。 | ✅ CH582M 示例的 BlueZ GATT 判据连续两轮通过。实测静态 SRAM 14,548 B，栈峰值 17,136 B，余量 1,084 B（2026-11-26）。 |
-| **19.4 无 blob 外设后端可用** | 加入可选后端、数据驱动能力校验、相应 UI 说明、生成模板、依赖打包及验证矩阵。生成物覆盖本地配置声明的地址、广播间隔、设备名和服务 UUID。 | Web ZIP、目录导出和同源 CLI 产物在与开发者 reference 无关的路径构建。按相同配置在 CH582M 实机复跑 19.2、19.3 的关键验收，检查 ELF 无 WCH BLE 库。旧 cube.json 可解析（`shim` 后端值被忽略）、BLE 关闭及非 BLE 芯片回归通过。此处是无 blob 正式可选的发布点。 |
+| **19.4 无 blob 外设后端可用** | 加入可选后端、数据驱动能力校验、相应 UI 说明、生成模板、依赖打包及验证矩阵。生成物覆盖本地配置声明的地址、广播间隔、设备名和服务 UUID。 | ✅ Web ZIP、目录和 CLI 在独立路径构建。最终浏览器产物通过 CH582M GATT、1800.23 s 空闲 ACL、监督超时和重连，ELF 确认无 WCH BLE 库。旧 `cube.json`、BLE 关闭及非 BLE 芯片回归通过。 |
 | **19.5 评估默认切换** | 验证 Legacy 与 LE Secure Connections 的配对、加密 GATT、RAM 绑定和重连。核实板端随机来源、运行时延迟、内存余量及端侧兼容性。只评估已具备能力的 CH582M 新建配置。 | 至少 BlueZ 与一台移动端通过核心连接/GATT 行为；明文访问受保护特征失败，配对和绑定重连成功，掉电行为符合 RAM 绑定声明；复跑混合外设负载、较长连接及重连，并验证旧工程显式迁移和回退。 |
 
 主线顺序为 19.2 → 19.3 → 19.1 与 19.4 联合验收。主动扫描、Central、多连接、2M/Coded、无外部 32K 晶振的运行、扩展广播、RF 温补／DTM及其他芯片按各自验证情况排期。
 
 ### 19.1 进展（2026-11-26）
 
-- 已完成：`data/devices/ch582m/peripherals.json` 的 `ble` 能力声明（instance / roles / backends / interrupts / timers / requires）；Peripherals 列表新增 **Wireless → BLE**（数据驱动，无 BLE 声明的芯片不显示）；新 `BleWorkspaceView` 复用 `features.ble` / `BleConfig`，覆盖角色、设备名、广播间隔、32K、MAC、UUID、后端与资源展示，并支持 Enable/Deactivate；Project Settings 的 BLE 节可见性改为数据驱动；冲突规则新增 `BLE_ROLE_UNSUPPORTED` / `BLE_IRQ_DISABLED` / `BLE_LSI_CLOCK`；`validate-device-data` 校验 ble 节 schema。
-- 浏览器实测：CH582M 工程 → Peripherals → Wireless/BLE → Enable BLE 后状态 Active、GAP/后端资源表单完整、可跳转 Project Settings BLE 节。
+- 已完成：`data/devices/ch582m/peripherals.json` 的 `ble` 能力声明（instance / roles / backends / interrupts / timers / requires）；Peripherals 列表新增 **Wireless → BLE**（数据驱动，无 BLE 声明的芯片不显示）；新 `BleWorkspaceView` 复用 `features.ble` / `BleConfig`，覆盖角色、设备名、广播间隔、32K、MAC、UUID、后端与资源展示，并支持 Enable/Deactivate；Project Settings 的 BLE 节可见性改为数据驱动；冲突规则新增 `BLE_ROLE_UNSUPPORTED` / `BLE_IRQ_DISABLED` / `BLE_CLOCK_UNSUPPORTED`；`validate-device-data` 校验 ble 节 schema。
+- 浏览器实测 CH582M 的 BLE 启用状态、GAP 与后端资源表单，以及跳转 Project Settings 的入口。BLE 复用其他外设的工作区页头，返回列表和在新标签页打开文档的行为均已验证。
 - 已完成 19.4 导出接线并在浏览器复验：Peripherals → Wireless/BLE 启用后可保存并重开（设备名跨刷新保持）、代码预览含 `src/generated/ble.rs`、ZIP 导出 453 个文件（含 `vendor/wchble`、`vendor/trouble-host`、`vendor/host-macros`）且不含任何 WCH BLE 二进制。
 - 修复两个表单缺陷：`el-input` 只给 `:model-value` 时每次按键被 prop 重置（UUID/MAC 无法输入）；提交时机由 `@change` 改为 `@blur`（Element Plus 下 change 不触发）。
 
@@ -48,13 +48,13 @@
 - **监督注入 PASS**：WCH-Link 的 `halt` 不可靠，改用一次性 `silence-test` 固件（36ed8a8）：首次连接静默 6 s（>4 s 监督超时）→ 板端 `closed=0x08`（8.08 s）→ 重新广播 → 第二次连接保持 **10.01 s**。
 - **19.3 PASS（CH582M + AX210 + BlueZ 5.88）**。本地 `wchble` 提交 `88cca91` 的 `examples/ch582-trouble-gatt` 校验烧录后连续两轮通过 MTU 64、FFE0/FFE1/FFE2 及 CCCD 发现、61 B Write Request 和 13 B Write Command 的逐字节回读与通知、取消订阅后的静默、重连后 CCCD 归零。
 - 栈越界曾覆盖静态区并触发 Channel 借用 panic。控制器初始化与 Host future 拆开后，RAM 记录确认 Trouble 属性表和轮询启动完成。实测候选使用 80 MHz、LSE 和精简 HCI 队列，加密代码放在 Flash，收发辅助函数放在 SRAM。LL 借用待发 PDU 以减少应答路径的复制。独立修复 `100f6dd` 在当前应答迟发时仍归还已被对端 ACK 的上一包 HCI credit。
-- 最终 ELF 的 SHA-256 是 `72ba9921b3977297dbbaeaf32e4c07735b7874172ef2c663c51aab9255f8958e`。32 KiB SRAM 中静态区（含对齐）占 14,548 B，栈涂色观察到峰值 17,136 B，剩余 1,084 B。19.4 需随生成的服务和外设负载复测。
-- 19.2 的重传率约 53.5%，迟发率约 4.8%。19.3 的功能验收仍记录到迟发。实际吞吐与混合外设负载留待生成工程复测。
+- 最终 ELF 的 SHA-256 是 `72ba9921b3977297dbbaeaf32e4c07735b7874172ef2c663c51aab9255f8958e`。32 KiB SRAM 中静态区（含对齐）占 14,548 B，栈涂色观察到峰值 17,136 B，剩余 1,084 B。生成的服务在 19.4 最终导出镜像中复测。
+- 19.2 的重传率约 53.5%，迟发率约 4.8%。19.3 的功能验收仍记录到迟发。实际吞吐与混合外设负载纳入后续评估。
 
 ### 19.4 进展（2026-11-26）
 
 - **归档裁决（2026-11-26，用户）**：shim（WCH blob）与 CH58x BLE 生成路径即使实机跑通也无价值，全部归档到 `archive/m18-ble-shim/`；BLE 生成后端只保留 `wchble`。
-- 数据：`peripherals.json` 的 `ble.backends` 仅 `wchble`，`exportable: true`（本页判据通过后开放）。
+- `peripherals.json` 的 `ble.backends` 仅声明 `wchble`（`exportable: true`）。
 - 生成：`codegen/ch5xx/ble.ts` + `templates/bleRs.ts` 按 `BleConfig` 生成 `src/generated/ble.rs`（Trouble GATT 服务端 + wchble 链路/HCI 泵）、`board.rs`（UART1 控制台 + 80 MHz PLL + 外部 32.768 kHz 上电）、`diag.rs`（调试环 + 栈峰值记录）。设备名、静态随机地址、广播数据、UUID16、广播间隔与 MTU 全部参数化；`src/main.rs` 仍为用户区（首次导出写入 `generated::ble::start()`）。
 - 依赖：`npm run vendor:ble` 生成 `public/vendor/{wchble,trouble-host}.zip`（wchble 88cca91 源码 + 原样清单；trouble host@3aa6fd2 + host-macros + build.rs）。浏览器 ZIP、目录导出与 `verify:build` CLI 使用同一份 zip 字节。
 - **判据（CLI 生成物）**：`npm run verify:build -- --chip CH582M --ble --ble-name cube-ble-582 --ble-mac C2:11:22:33:44:55 --ble-service 0x1234 --ble-notify 0x1235 --ble-write 0x1236` 在干净路径（/tmp）构建通过。ELF sha256 `9cc060e79963ed9aab99cbd4edac18bd0c37690f03dc53bda98303f7537a8c9c`；静态 SRAM 14,884 B（`.highcode` 6,068 + `.data` 12 + `.bss` 8,804），栈可用 17,884 B，diag 环实测最小 SP `0x200047d0`（峰值 14,384 B，余量约 3.5 KiB），单次 Host poll 最大 2,934 µs；符号表中无 `LIBCH58xBLE`/`ch5xx_ble`/`tmos`。
@@ -63,6 +63,16 @@
 - **拒绝路径**：`clock32k=lsi` → `BLE_CLOCK_UNSUPPORTED`；legacy ch58x-hal + BLE → `BLE_BACKEND_UNSUPPORTED`；broadcaster/observer → `BLE_ROLE_UNSUPPORTED`。
 - **19.2 判据复跑（生成固件）**：CLI 生成物（sha256 `9cc060e7…`，设备名 `cube-ble-582`、地址 `C2:11:22:33:44:55`）烧录后空闲 ACL **1800.18 s**（ATT 读取成功），宿主退出时板端 `disconnect=0x08`（监督超时）。监督恢复仍沿用 19.2 的 bench 固件证据（同一链路引擎；生成固件未内置静默注入）。
 - **浏览器产物实机**：把浏览器 ZIP 解压到 /tmp 构建（sha256 `a4b0781f…`）并烧录，以服务 0x1235/notify 0x1236/write 0xFFE2、地址 `C1:FF:EE:58:02:03` 再次通过全部 GATT 判据；调试环读回最小 SP `0x200047d0` → 栈峰值 14,384 B（可用 17,884 B，余量 3,500 B），Host poll 最大 2,935 µs。
+
+### 19.4 最终导出镜像（2026-11-26）
+
+- CubeMX 生成器 `37f5ff6`。CH582M 选用 80 MHz 系统时钟与外部 32.768 kHz 晶振。固定测试工程使用广播名 `QA-582-Cube`、静态随机地址 `C3:21:32:43:54:65`、UUID16 `A0F0/FFE1/FFE2` 和 100 ms 广播间隔。启动时使用时钟树生成的配方并调用统一的外设初始化，预检检查 UART1／PA9 占用。
+- 浏览器下载的 ZIP 以 Rust `1.102.0-nightly (5f4effd57)` 在独立路径离线构建。ZIP SHA-256 为 `fd72d819ad270ade82b1b841c4df97e9d0096012566ed781c4cbc91593d3e705`，实际写入并校验通过的 ELF SHA-256 为 `2eb696934f1a2fc0dd5d0c106f725e89979e0fc0458a9fb67414123d3b17414c`。依赖树为内嵌 `wchble`、Trouble 与 ch5xx-hal，ELF 符号检查未发现 WCH BLE 库。
+- 浏览器目录导出通过 Chromium 沙盒文件系统实际写入 454 个文件，并在干净目录离线编译。启动、BLE、时钟源码及 Cargo 清单与 ZIP 逐字节一致。切换 BLE 的目录导出先检查已有入口，迁移后更新生成区与 `cube.json`。同源 CLI BLE 构建 1/1，默认非 BLE 构建矩阵 6/6，项目测试 1,564 项通过。
+- CH582M＋AX210／BlueZ 5.88 独立发现该地址与设备名。MTU 64、服务、特征、CCCD 发现，61 B Write Request、13 B Write Command 的逐字节回读和通知，取消订阅及重连复位均通过。
+- 同一实机镜像维持空闲 LE ACL **1800.23 s**，长测前后从同一连接读取 ATT，结果一致。宿主退出后板端报告 `disconnect=0x08`，随后重新广播。重连成功并重新发现服务、读取 ATT、确认 CCCD 已清零。长测断连时板端记录 `tx_late=19397`。
+- 静态 SRAM 占 14,884 B，栈可用 17,884 B。使用链接器边界读取栈涂色，整轮峰值 **16,368 B**，实测余量 **1,516 B**。OpenOCD 独立读回的最低采样 SP 为 `0x20004760`，单次 Host poll 最大 **2,937 µs**。
+- 验收结束后回写测试板原有的 448 KiB Flash 备份，OpenOCD 校验通过并复位测试板。
 
 ## 4. 代码落点与验收记录
 

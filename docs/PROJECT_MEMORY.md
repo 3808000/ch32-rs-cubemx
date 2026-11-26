@@ -183,11 +183,11 @@
 
 ## 17. M19 CH582M BLE 外设正式接入（2026-11-24）
 
-- 目标按 CubeMX 交付验收。先做 19.2 的 `wchble` 连接控制器和 19.3 的 Trouble GATT，再联合验收 19.1、19.4 的 Peripherals 工作区和 Rust 导出。复用 `features.ble`/`BleConfig` 与工程持久化。默认切换走 19.5 的配对、安全、内存及兼容门禁。见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
+- 按 CubeMX 交付验收，先验证 19.2 的 `wchble` 连接控制器和 19.3 的 Trouble GATT，再联合验收 19.1、19.4 的 Peripherals 工作区和 Rust 导出。复用 `features.ble`/`BleConfig` 与工程持久化。默认切换走 19.5 的配对、安全、内存及兼容门禁。见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
 - [wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 已提交。`927bf9e` 的最终镜像由 BlueZ 独立发现，CH582M 37/38/39 各 175 次 TX 完成，受控对端 RX 标记 4/2/6。该提交覆盖轮询 1M，连接和 CH583M 实机单列。完整镜像哈希及验证步骤在 PR 正文。
 - CubeMX 现有 shim 的定向回归 170 项通过，`npm run verify:build -- --chip CH582M --ble` 成功。`ble-native/` 已退役，新固件与回归统一走 `wchble`。[原生 BLE 历史基线](m19-native-ble-baseline.md)
-- **19.1 入口（2026-11-26）**：`peripherals.ble` 数据声明 + Peripherals Wireless/BLE 列表 + `BleWorkspaceView`（GAP/32K/MAC/UUID/后端资源，Enable/Deactivate）+ 数据驱动设置页可见性 + BLE 资源/角色/时钟冲突规则；浏览器实测启用与设置跳转；`wchble` 导出与实机 GATT 仍待 19.2–19.4。
+- **19.1 PASS（2026-11-26）**。`peripherals.ble` 驱动 Wireless/BLE 入口、`BleWorkspaceView` 和设置页。浏览器完成启停、保存重开、冲突、预览与导出验证。ZIP 产物烧录 CH582M 后通过 GATT 实机验证。
 - **19.2 PASS（2026-11-26）**：预置 TX（wchble e06ffce）后 CH582M 30 分钟空闲 ACL 1800.06 s；late 4.8%（1528/32067）、retry 53.5%、err=0；宿主退出后 `closed=0x08`。WCH halt 不可靠 → 一次性 silence-test 固件注入 6 s 静默，板端 `closed=0x08@8.08s`，重新广播，第二连接 10.01 s。
-- **19.3 PASS（2026-11-26）**。栈覆盖静态区触发的 Channel panic 已消除。RAM 环形记录确认 Trouble 首次 poll 返回。CH582M 示例运行于 80 MHz，LL 减少应答路径 PDU 复制，并在应答迟发时归还已被 ACK 的 HCI credit（wchble `100f6dd`）。本地 `88cca91` 经 AX210／BlueZ 5.88 连续两轮通过 MTU 64、61 B Write Request、13 B Write Command、回读、通知、取消订阅与重连 CCCD 归零。静态 SRAM 14,548 B、栈峰值 17,136 B、余量 1,084 B。19.4 在生成工程上复测。见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
-- **19.4 后端字段（2026-11-26）**：`BleConfig.backend` 收敛为 `wchble`；数据 `ble.backends` 只声明 `wchble`（`exportable:false`）。
-- **归档裁决（2026-11-26，用户）**。shim（WCH blob）与 CH58x BLE 生成路径已移入 `archive/m18-ble-shim/`（`vendor-src/ch5xx-ble`、`ble-evt-tests`、`ble-native`、两套 BLE 生成器与其测试）。在 `wchble` 导出接通前，`features.ble=true` 在生成期报 `BLE_BACKEND_UNSUPPORTED`，`ch5xx-ble.zip` 打包与 `verify:build --ble` 暂停。旧 `cube.json` 仍可解析，`shim` 值被忽略。
+- **19.3 PASS（2026-11-26）**。栈覆盖静态区触发的 Channel panic 已消除。RAM 环形记录确认 Trouble 首次 poll 返回。CH582M 示例运行于 80 MHz，LL 减少应答路径 PDU 复制，并在应答迟发时归还已被 ACK 的 HCI credit（wchble `100f6dd`）。本地 `88cca91` 经 AX210／BlueZ 5.88 连续两轮通过 MTU 64、61 B Write Request、13 B Write Command、回读、通知、取消订阅与重连 CCCD 归零。静态 SRAM 14,548 B、栈峰值 17,136 B、余量 1,084 B。见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
+- **19.4 PASS（2026-11-26）**。`wchble` 是 CH582M 的可选 BLE 生成后端，首版使用 80 MHz 和外部 32.768 kHz 晶振。浏览器 ZIP、目录及 CLI 独立构建通过，浏览器 ZIP 固件通过 GATT、1800.23 s 空闲 ACL、监督超时 `0x08` 和重连。链接器边界用于读取栈峰值，生成固件实测余量 1,516 B。镜像哈希见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md#194-最终导出镜像2026-11-26)。
+- **归档裁决（2026-11-26，用户）**。shim（WCH blob）与 CH58x BLE 生成路径已移入 `archive/m18-ble-shim/`（`vendor-src/ch5xx-ble`、`ble-evt-tests`、`ble-native`、两套 BLE 生成器与其测试）。旧 `cube.json` 仍可解析，`shim` 值被忽略。`verify:build --ble` 使用 `wchble`。
