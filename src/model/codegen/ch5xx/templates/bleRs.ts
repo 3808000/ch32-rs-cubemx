@@ -152,6 +152,7 @@ struct HostPump<'a> {
     clock: &'a Ch583Clock,
     app: Pin<&'a mut dyn Future<Output = u8>>,
     failure: Option<u8>,
+    idle_until: Option<u32>,
     stats: [u32; 64],
 }
 
@@ -204,8 +205,8 @@ impl LinkExtras for &mut HostPump<'_> {
     fn note_start_rsp_queued(&mut self) {}
     fn diag_skipped_event(&mut self) {}
     fn publish_x1(&mut self, _: &X1Snapshot) {}
-    fn idle_gap(&mut self, soft: &mut SoftRunner, _: u32, until: u32) {
-        self.poll(soft, until);
+    fn idle_gap(&mut self, _: &mut SoftRunner, _: u32, until: u32) {
+        self.idle_until = Some(until);
     }
     fn after_close(&mut self, _: &mut SoftRunner) {}
     fn on_disconnect_request(&mut self, _: u8) {}
@@ -324,7 +325,30 @@ fn advertise(
     Ok(None)
 }
 
-// Keep the LL session frame off the stack while polling the Host at startup.
+// 轮询 Host 前先归还控制器临时栈帧。
+#[inline(never)]
+fn step_connection(
+    session: &mut Session<NoEncryption>,
+    pump: &mut HostPump<'_>,
+    soft: &mut SoftRunner,
+    radio: &mut Ch583Radio,
+    rx: &mut DmaBuf<RX_DMA_MIN>,
+    tx: &mut DmaBuf<MAX_PDU>,
+) -> Control {
+    let clock = pump.clock;
+    let finish = clock.now_us().wrapping_add(STEP_LIMIT_US);
+    link::step(
+        session,
+        &mut RunnerHost::new(soft, pump),
+        radio,
+        clock,
+        rx,
+        tx,
+        finish,
+    )
+}
+
+// 广播阶段不占用连接会话的栈空间。
 #[inline(never)]
 fn connected(
     radio: &mut Ch583Radio,
@@ -339,18 +363,11 @@ fn connected(
     let clock = pump.clock;
     diag::event(0x41, u32::from(params.timeout));
     let mut session = Session::new(params, false, end, clock.now_us(), [0; 12], FEATURES);
-    // Check the result only after dropping the bridge owner for this step.
     loop {
-        let finish = clock.now_us().wrapping_add(STEP_LIMIT_US);
-        let result = link::step(
-            &mut session,
-            &mut RunnerHost::new(soft, &mut *pump),
-            radio,
-            clock,
-            rx,
-            tx,
-            finish,
-        );
+        let result = step_connection(&mut session, pump, soft, radio, rx, tx);
+        if let Some(until) = pump.idle_until.take() {
+            pump.poll(soft, until);
+        }
         if let Some(stage) = pump.failure {
             return Err(RunError::Host(stage));
         }
@@ -498,6 +515,7 @@ fn run_host(
         clock,
         app,
         failure: None,
+        idle_until: None,
         stats: [0; 64],
     };
     diag::event(0x02, 0);
