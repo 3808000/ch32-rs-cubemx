@@ -108,6 +108,17 @@ developer_instructions = """
 - `wchble` 本地提交 `691d09e` 把 PDU 的可确认状态推迟到射频发送成功，覆盖 Peripheral 和 Central。测试复现了首次发送迟发时过早归还 ACL credit，修复后实际重传才能产生该 credit。单连接配置 493 项、默认控制器配置 517 项宿主测试通过，CH582M Trouble 示例通过目标构建。此修复还需随安全候选复测实机配对。
 - 两轮测试结束后均通过 `wlink` 回写 448 KiB 原始备份，并使用 OpenOCD 在目标芯片上校验和复位。
 
+### 19.5 CH582M 射频时序与 Legacy 配对复测（2026-11-27）
+
+- CH582／CH583 的接收完成路径需要等射频引擎停稳后才可读取 DMA。若 `RX_DONE` 跨多轮轮询保持置位，旧代码使用最后一次轮询的时钟值计算锚点和 T_IFS。`wchble` 本地提交 `37e6508` 保留首次观察到 `RX_DONE` 的时间戳，等待期间仍以当前时钟检查超时。回归测试覆盖重复轮询与微秒计数回绕。单连接配置 495 项、默认控制器配置 519 项宿主测试通过，CH582M Trouble 示例通过目标构建。
+- CH582M＋AX210／BlueZ 5.88 用同时包含 `691d09e` 和 `37e6508` 的安全候选复测。三轮均收到明文 SMP Pairing Request，Trouble 均生成 Pairing Response。在控制器取走响应前，链路均以 `0x08` 结束。三轮初始监督时限均为 420 ms，HCI 接收了调参请求，板端没有收到更新完成事件。每轮记录 4 次迟发，RX_DONE 跨轮等待计数为零。明文 ATT 对照在服务发现阶段超时，尚未复现先前能进入加密密钥分发的条件。
+- 连接接收完成后，切换到 TX 前原本还会请求一次停机。`wchble` 本地提交 `2e23f1c` 在硬件已 idle 且无 RX 缓冲正在使用时跳过重复停机，其余情况保留限时停机检查。单连接 495 项、默认控制器 519 项通过，CH582M Trouble 示例通过目标构建。
+- 使用该改动的生成候选完成单轮 BlueZ LE Legacy Pairing，`Paired` 和 `Bonded` 均为 `yes`，Trouble 记录 `PairingComplete`。Encryption Information 和 Central Identification 各得到一次对端 ACK。明文读、写及 CCCD 写入均返回 ATT `0x05`。断开首个连接后直接用 RAM 中的绑定密钥重连，板端报告 `Encrypted` 且携带绑定，随后通过 MTU 64、CCCD 初值与订阅、61 B Write Request、13 B Write Command、逐字节通知与回读、取消订阅检查。
+- 在相同射频候选上验证 LE Secure Connections。直接配对和先连接再配对均未完成。两轮调试环头均损坏，OpenOCD 最终在同一 Rust panic 循环读到 `PC=0x0001b4d8`。调试环中仍可识别的末尾记录显示 Trouble 准备发送本地公钥（SMP `0x0c`），随后发生 panic。两次 panic 记录均指向生成候选的 SMP 随机数入口所在源码行，尚需确认寄存器与内存状态。
+- 独立试验镜像将 `p256`、`primeorder`、`crypto-bigint` 改为 `opt-level=3`，并在 ECDH 前后记录诊断环完整性。直接配对和先连接再配对均复现 SRAM 静态区损坏。ECDH 入口采样 SP 为 `0x200039f0`，距 `_ebss` 1,588 B。对实际烧录 ELF 的反汇编确认 `dh_key`、P-256 驱动和标量乘法三个嵌套栈帧合计占用 2,528 B，超过入口余量至少 940 B。调用前诊断环有效，返回时环头已损坏。随后两次均在 SMP 随机数入口的 `RefCell::borrow_mut()` 处 panic。
+- Legacy 配对和 RAM 绑定重连的通过记录来自使用宿主随机种子的台架候选。默认配置评估仍待 Secure Connections、掉电后的绑定行为、板端熵质量、混合外设负载和移动端验证。
+- 四轮烧录试验均已通过 `wlink` 回写 448 KiB 原始 Flash 备份，随后用 OpenOCD 校验并复位。
+
 ## 4. 代码落点与验收记录
 
 | 领域 | 接入点与验证 |
