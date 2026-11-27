@@ -251,6 +251,20 @@ describe('planFolderExecution：逐文件决议 > 策略默认 > 组默认', () 
     )).rejects.toThrow('src/main.rs 需要迁移后才能启用 BLE')
   })
 
+  it('旧 shim 入口需先显式迁移，之后才能重新导出或停用 BLE', async () => {
+    const legacy = {
+      'src/main.rs': 'fn main() -> ! { generated::ble::run() }',
+      'src/generated/ble.rs': '旧 shim 生成内容',
+      'Cargo.toml': '[dependencies]\nch5xx-ble = { path = "vendor/ch5xx-ble" }',
+    }
+    const enabled = { ...CONFIG, features: { ...CONFIG.features, ble: true } }
+
+    await expect(planFolderExecution(preparedOf([], enabled), [], legacy, null, undefined))
+      .rejects.toThrow('src/main.rs 需要迁移后才能启用 BLE')
+    await expect(planFolderExecution(preparedOf([], CONFIG), [], legacy, null, undefined))
+      .rejects.toThrow('src/main.rs 需要迁移后才能停用 BLE')
+  })
+
   it('不传 groupDefaults 时 Cargo.toml conflict 仍默认标记区合并（M1 等价）', async () => {
     const prepared = preparedOf([{ path: 'Cargo.toml', group: 'project_file', content: '[package]\nnew = 1' }], CONFIG)
     const execution = await planFolderExecution(

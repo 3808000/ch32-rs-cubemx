@@ -61,6 +61,15 @@ describe('ble cube.json 往返', () => {
     expect(cfg.ble?.mac).toBe('AA:BB:CC:DD:EE:FF')
   })
 
+  it('旧 shim 工程迁移保留 BLE 参数，另存时移除归档的后端值', () => {
+    const original = baseConfig()
+    const legacy = { ...original, ble: { ...original.ble, backend: 'shim' } }
+    const migrated = expectConfig(legacy)
+
+    expect(migrated).toEqual(original)
+    expect(JSON.parse(serializeProjectFile(migrated)).ble).not.toHaveProperty('backend')
+  })
+
   it('旧工程（无 ble 字段、features 无 ble）→ 不写 ble/features.ble，保持形状不变', () => {
     const cfg = expectConfig({
       version: 1,

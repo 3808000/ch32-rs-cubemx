@@ -338,10 +338,11 @@ function checkBleEntrypoint(prepared: PreparedExport, disk: DiskSnapshot): void 
   const usesBle = /\bgenerated\s*::\s*(?:ble\b|\{[^}]*\bble\b)/.test(main)
   const wantsBle = prepared.config.features.ble === true
   const cargo = disk['Cargo.toml']
-  const hadBle = cargo !== undefined && decodeText(cargo).includes('vendor/wchble')
+  const hadWchble = cargo !== undefined && decodeText(cargo).includes('vendor/wchble')
+  const hadBle = hadWchble || disk['src/generated/ble.rs'] !== undefined
   if (!wantsBle && (!hadBle || !usesBle)) return
   if (wantsBle && usesBle && /\bble\s*::\s*start\s*\(/.test(main)) return
-  if (wantsBle && hadBle && !/\bgenerated\s*::\s*init\s*\(/.test(main)) return
+  if (wantsBle && hadWchble && !/\bgenerated\s*::\s*init\s*\(/.test(main)) return
   const operation = wantsBle ? '启用' : '停用'
   throw new ExportBlockedError(
     `当前目录的 src/main.rs 需要迁移后才能${operation} BLE。请用当前配置导出含入口骨架的 ZIP，` +
