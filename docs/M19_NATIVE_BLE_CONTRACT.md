@@ -93,6 +93,14 @@ developer_instructions = """
 - 主仓库测试 1,566 项通过，CH582M BLE 导出构建通过。固定版本的 `wchble` 和 Trouble 分别通过 491 和 114 项宿主测试，其中 Trouble 开启 `legacy-pairing`。HCI 和链路缓冲试验在副本中完成。19.5 的配对成功、绑定重连、板端熵质量、混合负载和移动端仍待实机验证。
 - 台架测试结束后恢复测试板原有 Flash，OpenOCD 校验通过并复位。
 
+### 19.5 配对诊断（2026-11-27）
+
+- 使用同一 CH582M 试验镜像做 BlueZ 5.88 对照。直接调用非交互 `bluetoothctl --agent NoInputNoOutput ... pair` 时，板端收到 SMP 失败码 `0x01`（Passkey Entry Failed）。在发起 `Pair` 的同一个 D-Bus 连接上先显式注册 `NoInputNoOutput` agent 后，板端进入 LL 加密活动状态，Trouble 收到 `Encrypted` 事件，随后在 420 ms 监督超时设置下断开。BlueZ 未报告 `Paired` 和 `Bonded`。[BlueZ 5.88 agent 自动注册条件](https://github.com/bluez/bluez/blob/5.88/client/main.c#L555-L570)
+- 验收脚本使用 Linux 的 BlueZ D-Bus 和 Python PyGObject，对扫描到的单个台架地址注册 agent，分别检查 `Paired` 和 `Bonded`，并支持在配对前先建链以观察连接参数更新。多轮明文读、写和 CCCD 门禁复测通过。[verify-ble-pairing.py](../scripts/verify-ble-pairing.py)
+- 请求 5 s 监督超时的对照镜像收到了连接参数更新确认。在 5 s 监督超时的直接配对复跑中，Trouble 收到 Pairing Request、Confirm 和 Random，随后排队发送 Encryption Information 与 Central Identification，最终仍以 `0x08` 掉线。
+- `wchble` 原先在加密的最终 `LL_START_ENC_RSP` 入队时安排报告 `Encryption Change`。如果首次射频发送迟发，Host 可提前开始密钥分发。`wchble` 本地提交 `0bc7b92` 将事件推迟到响应首次发送成功。模拟射频复现旧行为，并验证修复后迟发不报告、重传成功报告一次。单连接配置 492 项、默认控制器配置 516 项宿主测试通过。[Bluetooth Core 加密启动过程](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/low-energy-controller/linklayer-ll--specification.html)
+- 带该修复的生成试验镜像已校验烧录。最新一轮 Trouble 收到 Pairing Request 并排队发送 Pairing Response，随后触发 `0x08`，尚未进入加密启动。配对和绑定仍待板级复测。原有试验板 Flash 已回写、校验并复位。
+
 ## 4. 代码落点与验收记录
 
 | 领域 | 接入点与验证 |
