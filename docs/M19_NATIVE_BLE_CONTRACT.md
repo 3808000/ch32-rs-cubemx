@@ -101,6 +101,13 @@ developer_instructions = """
 - `wchble` 原先在加密的最终 `LL_START_ENC_RSP` 入队时安排报告 `Encryption Change`。如果首次射频发送迟发，Host 可提前开始密钥分发。`wchble` 本地提交 `0bc7b92` 将事件推迟到响应首次发送成功。模拟射频复现旧行为，并验证修复后迟发不报告、重传成功报告一次。单连接配置 492 项、默认控制器配置 516 项宿主测试通过。[Bluetooth Core 加密启动过程](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/low-energy-controller/linklayer-ll--specification.html)
 - 带该修复的生成试验镜像已校验烧录。最新一轮 Trouble 收到 Pairing Request 并排队发送 Pairing Response，随后触发 `0x08`，尚未进入加密启动。配对和绑定仍待板级复测。原有试验板 Flash 已回写、校验并复位。
 
+### 19.5 发送与对端确认（2026-11-27）
+
+- 在 HCI 取包、射频 TX_DONE 和对端 ACK 三处记录 SMP 操作码和计数。第一轮实机中，Pairing Response、Pairing Confirm、Pairing Random 各收到一次对端 ACK。第一条加密密钥分发包 Encryption Information（`0x06`）被 HCI 取走一次，射频报告 110 次 TX_DONE，ACK 为零。下一条 Central Identification（`0x07`）也被取走，但没有等到发送，最终断链原因为 `0x08`。
+- 缩短 Encryption Information 分片的对照在明文 Pairing Response 阶段停住，射频报告 6 次 TX_DONE，ACK 为零。对照未到达加密密钥分发阶段，暂无法判断分片长度的影响。TX_DONE 只证明本地射频完成发送流程。对端 ACK 与 MIC 认证是独立步骤，台架记录无法区分接收时序、CRC 或对端认证状态。[Bluetooth Core LL Security §1](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/low-energy-controller/low-energy-link-layer-security.html)
+- `wchble` 本地提交 `691d09e` 把 PDU 的可确认状态推迟到射频发送成功，覆盖 Peripheral 和 Central。测试复现了首次发送迟发时过早归还 ACL credit，修复后实际重传才能产生该 credit。单连接配置 493 项、默认控制器配置 517 项宿主测试通过，CH582M Trouble 示例通过目标构建。此修复还需随安全候选复测实机配对。
+- 两轮测试结束后均通过 `wlink` 回写 448 KiB 原始备份，并使用 OpenOCD 在目标芯片上校验和复位。
+
 ## 4. 代码落点与验收记录
 
 | 领域 | 接入点与验证 |
