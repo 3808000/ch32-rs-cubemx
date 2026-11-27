@@ -1,13 +1,22 @@
 # M19 CH582M BLE 外设正式接入契约
 
-更新于 2026-11-26。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。**WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档**（[archive/m18-ble-shim](../archive/m18-ble-shim/README.md)）：旧 `cube.json` 的 BLE 段仍可解析，`ble.backend: "shim"` 被忽略。CH582M 可选 `wchble` 后端已接通导出。
+更新于 2026-11-27。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。**WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档**（[archive/m18-ble-shim](../archive/m18-ble-shim/README.md)）：旧 `cube.json` 的 BLE 段仍可解析，`ble.backend: "shim"` 被忽略。CH582M 可选 `wchble` 后端已接通导出。
 
 ## 1. 当前基线与剩余距离
 
-| 层次 | 已有证据 | 剩余缺口 |
+| 层次 | 已有证据name = "deepseek_critic"
+description = "用 DeepSeek 做第二意见与方案挑刺"
+model = "deepseek-reasoner"
+model_provider = "deepseek"
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+developer_instructions = """
+你是独立的第二意见。不要复述已有结论，只指出方案里可能的错误前提、
+被忽略的边界条件、以及会导致返工的设计选择。
+""" | 剩余缺口 |
 |---|---|---|
 | CubeMX 产品 | Wireless → BLE 工作区及 `wchble` 导出已接通。ZIP、目录和 CLI 生成工程在独立路径构建，浏览器产物已在 CH582M 上验收 GATT。 | 19.5 评估配对、跨端兼容、混合负载和默认切换。 |
-| CH582M 自研归档 | `ble-native` 曾验证双向射频、1800.03 s 空闲连接及 ATT MTU 64 的读写和通知。Legacy 与 LE Secure Connections 各有原型实机记录。 | `ble-native/` 已退役，历史实现、许可和实机记录供查阅。验收运行 `wchble` 示例与其宿主工具。 |
+| CH582M 自研归档 | `ble-native` 曾验证双向射频、1800.03 s 空闲连接及 ATT MTU 64 的读写和通知。LE Legacy Pairing 与 LE Secure Connections 各有原型实机记录。 | `ble-native/` 已退役，历史实现、许可和实机记录供查阅。验收运行 `wchble` 示例与其宿主工具。 |
 | `wchble` | CH582M 1M 轮询 RF 已提交 [上游 PR #34](https://github.com/ch32-rs/wchble/pull/34)。本地 `ch582-m19-main` 分支已通过 CH582M 30 分钟空闲 ACL、监督恢复和 Trouble GATT。 | PR #34 等待上游合并。CH583M 实机能力单独验证。 |
 
 > 19.0–19.4 已完成本地交付验收。CubeMX 的 CH582M 可选后端通过浏览器导出、独立构建和实机复测。默认切换按 19.5 的安全、兼容和 RAM 证据决定。
@@ -31,7 +40,7 @@
 | **19.2 CH582M 连接控制器** | 将现有 2 MHz LLE 计数、TMR0/1 时基、TMR2 截止、RX 捕获和 BLEL 接入 `LinkRadio` 与单连接引擎。以 1250 个计数表达 625 µs，保持半微秒时间戳分辨率及跨回绕计算。 | ✅ 1800.06 s 空闲 ACL PASS（late 4.8%、retry 53.5% 记录）；silence-test 注入 `closed=0x08` 后重连 10.01 s PASS（2026-11-26） |
 | **19.3 上层服务与资源** | 将单连接控制器接软 HCI 与 Trouble Host，确定可构建的板级运行配置及 GATT 服务接口。 | ✅ CH582M 示例的 BlueZ GATT 判据连续两轮通过。实测静态 SRAM 14,548 B，栈峰值 17,136 B，余量 1,084 B（2026-11-26）。 |
 | **19.4 无 blob 外设后端可用** | 加入可选后端、数据驱动能力校验、相应 UI 说明、生成模板、依赖打包及验证矩阵。生成物覆盖本地配置声明的地址、广播间隔、设备名和服务 UUID。 | ✅ Web ZIP、目录和 CLI 在独立路径构建。最终浏览器产物通过 CH582M GATT、1800.23 s 空闲 ACL、监督超时和重连，ELF 确认无 WCH BLE 库。旧 `cube.json`、BLE 关闭及非 BLE 芯片回归通过。 |
-| **19.5 评估默认切换** | 验证 Legacy 与 LE Secure Connections 的配对、加密 GATT、RAM 绑定和重连。核实板端随机来源、运行时延迟、内存余量及端侧兼容性。只评估已具备能力的 CH582M 新建配置。 | 至少 BlueZ 与一台移动端通过核心连接/GATT 行为；明文访问受保护特征失败，配对和绑定重连成功，掉电行为符合 RAM 绑定声明；复跑混合外设负载、较长连接及重连，并验证旧工程显式迁移和回退。 |
+| **19.5 CH582M BLE 默认配置评估** | 在 CubeMX 生成的 `wchble` + Trouble Host 固件上验证 LE Legacy Pairing 与 LE Secure Connections 两种标准配对方式，以及加密 GATT、RAM 绑定和重连。核实板端随机来源、运行时延迟、内存余量及端侧兼容性。默认配置评估面向具备 BLE 能力的 CH582M 新建工程。 | 至少 BlueZ 与一台移动端通过核心连接和 GATT 行为。明文访问受保护特征失败，配对和绑定重连成功，掉电行为符合 RAM 绑定声明。复跑混合外设负载、较长连接和重连，并验证旧工程显式迁移及迁移前工程文件的恢复。 |
 
 主线顺序为 19.2 → 19.3 → 19.1 与 19.4 联合验收。主动扫描、Central、多连接、2M/Coded、无外部 32K 晶振的运行、扩展广播、RF 温补／DTM及其他芯片按各自验证情况排期。
 
@@ -73,6 +82,16 @@
 - 同一实机镜像维持空闲 LE ACL **1800.23 s**，长测前后从同一连接读取 ATT，结果一致。宿主退出后板端报告 `disconnect=0x08`，随后重新广播。重连成功并重新发现服务、读取 ATT、确认 CCCD 已清零。长测断连时板端记录 `tx_late=19397`。
 - 静态 SRAM 占 14,884 B，栈可用 17,884 B。使用链接器边界读取栈涂色，整轮峰值 **16,368 B**，实测余量 **1,516 B**。OpenOCD 独立读回的最低采样 SP 为 `0x20004760`，单次 Host poll 最大 **2,937 µs**。
 - 验收结束后回写测试板原有的 448 KiB Flash 备份，OpenOCD 校验通过并复位测试板。
+
+### 19.5 验收进展（2026-11-27）
+
+- 旧 `cube.json` 导入会保留 BLE 参数，另存时去掉归档的 `shim` 后端值。目录导出检测旧 BLE 生成模块和启动入口，在重新启用或停用 BLE 时要求先迁移必要的 `src/main.rs` 调用。Chromium 目录导出实测拦截后入口、Cargo 清单与 `cube.json` 均逐字节保留。显式迁移并选择备份后覆盖时，`cube.json.bak` 与旧配置逐字节相同。
+- 用 19.4 的浏览器导出工程构建独立 CH582M 试验固件。复用 `wchble` 的单连接 LL 加密与 Trouble 的 SMP，启用 LE Legacy Pairing 和 LE Secure Connections。包池从 68 B 增至 69 B，以容纳 65 B SMP 公钥命令和 4 B L2CAP 头。受保护的读、写及 CCCD 写入要求先建立加密连接。试验镜像从宿主取得随机种子，用独立的诊断路径采样板上温度 ADC。
+- 初版在首次连接时越过静态区边界，OpenOCD 读到 `SP=0x2000362c`，链接器的 `_ebss=0x20003d14`。试验版将软 HCI 缓冲限制为 80 B，并原地固定应用和 Runner future，静态 SRAM 从 15,636 B 降至 12,708 B。BlueZ 随后能建立明文连接，读、写及 CCCD 写入均以 ATT `0x05` 拒绝。进入配对后仍观察到静态区被覆盖，继续压缩连接事件的缓冲。
+- 将链路载荷上限降为 31 B 的对照镜像能广播。该轮两次连接尝试均失败，调试环未记录到 `CONNECT_IND`。恢复原链路上限并单独协商 LE Legacy Pairing 后，链路建立，Trouble 报告 `PairingFailed` 并随后触发 `0x08` 监督超时。该镜像结束明文连接时记录的栈峰值为 16,152 B，此时余量为 3,908 B。配对结束后调试环可完整读回，配对仍需定位 SMP 失败原因。
+- 三轮分别取得 4,096 个温度 ADC 样本，最低位变化次数在 1,984–2,046 之间。该记录用于确认采样通路，还需验证熵质量及启动健康检查。
+- 主仓库测试 1,566 项通过，CH582M BLE 导出构建通过。固定版本的 `wchble` 和 Trouble 分别通过 491 和 114 项宿主测试，其中 Trouble 开启 `legacy-pairing`。HCI 和链路缓冲试验在副本中完成。19.5 的配对成功、绑定重连、板端熵质量、混合负载和移动端仍待实机验证。
+- 台架测试结束后恢复测试板原有 Flash，OpenOCD 校验通过并复位。
 
 ## 4. 代码落点与验收记录
 

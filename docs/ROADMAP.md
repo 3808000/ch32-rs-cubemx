@@ -386,7 +386,7 @@
 | 19.2 | CH582M `LinkRadio` 与 LLE 调度 | ✅ 1800.06 s 空闲 ACL + silence 注入 `closed=0x08` + 重连 10.01 s（2026-11-26）；late 4.8%/retry 53.5% 记录 |
 | 19.3 | 软 HCI、Trouble GATT 与 RAM | ✅ 本地 `wchble` 示例连续两轮通过 ATT MTU 64、长短写入、回读、通知与重连，实测 SRAM 余量 1,084 B（2026-11-26）。 |
 | 19.4 | CubeMX 可选无 blob 后端 | ✅ ZIP、目录和 CLI 独立构建通过。浏览器导出固件在 CH582M 上通过 GATT、1800.23 s 空闲 ACL、监督超时和重连，实测 SRAM 余量 1,516 B（2026-11-26）。 |
-| 19.5 | 默认后端切换评估 | 配对与绑定重连、受保护 GATT、跨端兼容、资源余量及显式迁移回退 |
+| 19.5 | CH582M BLE 默认配置评估 | 在 `wchble` + Trouble Host 生成固件上验证 LE Legacy Pairing、LE Secure Connections、绑定重连、受保护 GATT、跨端兼容和资源余量，并验证旧工程显式迁移及工程文件恢复。 |
 
 19.0–19.4 本地交付已验收，最终镜像及验证记录见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md#194-最终导出镜像2026-11-26)。
 
