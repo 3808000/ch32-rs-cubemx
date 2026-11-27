@@ -119,6 +119,15 @@ developer_instructions = """
 - Legacy 配对和 RAM 绑定重连的通过记录来自使用宿主随机种子的台架候选。默认配置评估仍待 Secure Connections、掉电后的绑定行为、板端熵质量、混合外设负载和移动端验证。
 - 四轮烧录试验均已通过 `wlink` 回写 448 KiB 原始 Flash 备份，随后用 OpenOCD 校验并复位。
 
+### 19.5 Secure Connections 与 RAM 绑定复测（2026-11-27）
+
+- `wchble` 示例提交 `832fdbe` 与 CubeMX 生成模板提交 `7548eac` 将 Host 轮询移至控制器步进返回后。无内联边界使试验镜像的 `connected` 栈帧从 3,680 B 降至 2,768 B。仅拆栈的试验镜像完成了一次 Secure Connections 配对和绑定，但 ECDH 后仍观测到诊断环损坏，加密重连超时。
+- 在同一安全候选中拆出会话初始化，并将 LL 在空中传输的载荷上限收至 80 B（含 MIC）。`connected` 栈帧降至 1,520 B，ECDH 入口可用栈从 1,588 B 增至 3,748 B。`wchble` 提交 `07b3647` 提供可选的 `small-ll-buffers`，DLE 宣告 76 B 并按协商上限分片，协议字段仍可接受对端的 251 B 能力值。
+- 80 B 试验配置及可选特性版本各完成一轮 CH582M＋AX210／BlueZ 5.88 LE Secure Connections 配对与绑定。两轮初始链路监督时限均为 5 s。ECDH 前后诊断环完整。明文读、写及 CCCD 写入均以 ATT `0x05` 拒绝。用 RAM 中的绑定密钥重连后，通过 MTU 64、CCCD 初值与订阅、61 B Write Request、13 B Write Command、逐字节通知和回读、取消订阅。可选特性版本记录的栈峰值为 19,108 B，距可用边界余 416 B。
+- 板端复位后，BlueZ 仍显示旧绑定为 `Bonded: yes`。同一对端尝试加密重连时，Trouble 拒绝旧 LTK 请求，板端报告 `0x06` 并断链，受保护 GATT 无法访问。实际掉电流程、板端熵、混合负载、移动端及短监督超时仍待验证。台架镜像的随机种子由宿主提供。
+- `wchble` 单连接紧凑配置 495 项通过，默认控制器在启用和关闭 `small-ll-buffers` 时分别通过 519 项。CH582M Trouble 示例、CubeMX CH582M BLE 导出构建以及 CubeMX 1,566 项测试、lint、build、器件校验通过。
+- 三轮烧录试验均已回写 448 KiB 原始 Flash 备份，并通过 OpenOCD 校验和复位。
+
 ## 4. 代码落点与验收记录
 
 | 领域 | 接入点与验证 |
