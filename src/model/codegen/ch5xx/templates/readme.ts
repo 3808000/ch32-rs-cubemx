@@ -42,7 +42,7 @@ export const README_TPL = `# <%- projectName %>
 
 ## 配置回读（cube.json）
 
-工程根目录的 \`cube.json\` 是本工程的配置快照（等价于 STM32CubeMX 的 \`.ioc\`）：在 ch32-rs-CubeMX 的 Home 页点击「导入工程配置」，或直接把文件拖入窗口，即可继续编辑并重新导出。cube.json 中的 \`halBackend\` 决定重新生成时使用的 HAL 后端（ch5xx-hal / legacy ch58x-hal）。
+工程根目录的 \`cube.json\` 是本工程的配置快照（等价于 STM32CubeMX 的 \`.ioc\`）：在 ch32-rs-CubeMX 的 Home 页点击「导入工程配置」，或直接把文件拖入窗口，即可继续编辑并重新导出。cube.json 中的 \`halBackend\` 决定重新生成时使用的 HAL 后端（ch5xx-hal）。
 
 ## 构建
 

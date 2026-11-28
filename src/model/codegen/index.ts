@@ -17,7 +17,6 @@ import { renderCubeFile } from './cubefile'
 import { renderReadme } from './readme'
 import { renderHtmlReport } from './htmlReport'
 import { generateDualCoreProject } from './workspace'
-import { generateCh58xProject } from './ch58x'
 import { generateCh5xxProject } from './ch5xx'
 import { render } from './render'
 import { withFileGroups } from './fileGroup'
@@ -43,12 +42,9 @@ export function generateProject(
 ): CodegenResult {
   const sel: CodegenSelection = { ...DEFAULT_SELECTION, ...(selection ?? {}) }
 
-  // 数据驱动后端分流（M11/M17）：ch32-hal（缺省）走下方原管线；ch58x-hal（legacy）与
-  // ch5xx-hal（CH582 新默认）走各自独立后端；其它未知后端诚实阻止导出。
+  // 数据驱动后端分流：ch32-hal（缺省）走下方原管线；ch5xx-hal（CH582 默认）走独立后端；
+  // 其它后端诚实阻止导出。无显式 halBackend 时按芯片缺省后端解析。
   const backend = resolveHalBackend(config, data)
-  if (backend === 'ch58x-hal') {
-    return generateCh58xProject(config, data, sel)
-  }
   if (backend === 'ch5xx-hal') {
     return generateCh5xxProject(config, data, sel)
   }
@@ -59,7 +55,7 @@ export function generateProject(
         {
           code: 'TARGET_FEATURE_UNSUPPORTED',
           level: 'error',
-          message: `该芯片使用 ${backend} 后端，当前代码生成仅支持 ch32-hal / ch58x-hal / ch5xx-hal`,
+          message: `该芯片使用 ${backend} 后端，当前代码生成仅支持 ch32-hal / ch5xx-hal`,
         },
       ],
     }

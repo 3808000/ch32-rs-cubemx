@@ -55,7 +55,7 @@ const roleOptions = computed(() =>
 )
 const roleDesc = computed(() => roleOptions.value.find((o) => o.value === store.ble.role)?.desc ?? '')
 
-/** M19.5：BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可用；legacy 后端可关不可新开。 */
+/** BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可用；不匹配后端可关不可新开。 */
 const halReady = computed(() => store.effectiveHalBackend === store.deviceData.chip.halBackend)
 
 const { macOptions, macSource, macDesc, macDraft, uuidDraft, commitMac, commitUuid } = useBleFields()
@@ -65,7 +65,7 @@ const docUrl = computed(() => store.deviceData.chip.docUrl || 'https://www.wch.c
 function setEnabled(v: boolean) {
   // M19.5：不再强制开启 embassy（wchble 生成用协作轮询，运行时偏好独立保留）。
   store.setFeatures({ ble: v })
-  if (store.features.ble !== v) return // store 守卫拒绝（legacy HAL 新开），已提示
+  if (store.features.ble !== v) return // store 守卫拒绝（无能力/非默认后端新开），已提示
   store.notify(
     v
       ? 'BLE 已启用：会占用 BLEB/BLEL 中断与 32K 低频域；PA10/PA11 保留给 LSE'
@@ -129,7 +129,7 @@ function setClock32k(v: 'lse' | 'lsi') {
           type="warning"
           :closable="false"
           :title="`BLE 需要 ${store.deviceData.chip.halBackend} 后端`"
-          :description="`当前 HAL 后端为 ${store.effectiveHalBackend}（legacy），不支持 BLE。请在 Project settings → Runtime 切换 HAL 后端后再启用（不会自动切换）。`"
+          :description="`当前 HAL 后端为 ${store.effectiveHalBackend}，不支持 BLE。请将工程 HAL 后端调整为 ${store.deviceData.chip.halBackend} 后再启用（不会自动切换）。`"
         />
         <el-button type="primary" :disabled="!halReady" @click="setEnabled(true)">Enable BLE</el-button>
       </div>
@@ -140,7 +140,7 @@ function setClock32k(v: 'lse' | 'lsi') {
           type="warning"
           :closable="false"
           title="当前 HAL 后端不支持 BLE 导出"
-          :description="`历史配置已保留；${store.effectiveHalBackend}（legacy）的 BLE 导出被阻塞。请切换到 ${store.deviceData.chip.halBackend} 后端，或关闭 BLE。`"
+          :description="`历史配置已保留；当前后端 ${store.effectiveHalBackend} 的 BLE 导出被阻塞。请使用 ${store.deviceData.chip.halBackend} 后端，或关闭 BLE。`"
         />
         <section class="ble-card">
           <h3 class="ble-card-title">GAP</h3>

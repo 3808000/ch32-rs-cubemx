@@ -2,7 +2,7 @@
 // 契约 D2：nightly + rust-src、[unstable] build-std=["core"]、build.rs 发 -Tlink.x、memory-x feature。
 import type { CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import { CH5XX_HAL_GIT, CH5XX_HAL_REV, EMBASSY_GIT, EMBASSY_GIT_REV } from './halRev'
-import { renderIdeConfigFiles } from '../ch58x/ide'
+import { renderIdeConfigFiles } from './ide'
 import { render } from '../render'
 import { sanitizePackageName } from '../util'
 import * as T from './templates'
@@ -59,7 +59,7 @@ export function renderSkeletonFiles(
       path: '.cargo/config.toml',
       content: render(T.CARGO_CONFIG_TPL, { target: data.chip.target, ble }),
     },
-    // D2：ch5xx 工程需要自己的 build.rs（ch58x 没有）
+    // D2：ch5xx 工程需要自己的 build.rs
     { path: 'build.rs', content: T.BUILD_RS_TPL },
     { path: '.gitignore', content: 'target/\n' },
   ]

@@ -1,6 +1,6 @@
 // M15 外设时钟域测试：computePeripheralClocks / validatePeripheralClocks / adcClkDiv 数据语义。
 // 公式来源（逐字复刻）：ch32-hal spi.rs:833-853 / usart/mod.rs:1093-1100 / i2c.rs:258+；
-// ch58x-hal spi.rs:169-177 / uart.rs:360-371 / i2c.rs:128-155 / adc.rs:8-15。
+// ch5xx-hal spi.rs / uart.rs / i2c.rs / adc.rs（CH58x 系数据模型，ch58x-hal 后端已退役）。
 import { describe, it, expect } from 'vitest'
 import type {
   ClockConfig,
@@ -34,13 +34,14 @@ function run(
   data: { clock: ClockData; peripherals: PeripheralsData },
   partial: Partial<ClockConfig> = {},
   state: Record<string, PeripheralState> = {},
+  backend?: string,
 ) {
   const cfg = mergeClockConfig(data.clock, partial)
   const freqs = computeClock(data.clock, cfg)
   return {
     cfg,
     freqs,
-    nodes: computePeripheralClocks(data.clock, cfg, freqs, data.peripherals, state),
+    nodes: computePeripheralClocks(data.clock, cfg, freqs, data.peripherals, state, backend),
   }
 }
 
@@ -235,28 +236,28 @@ describe('SPI 实际分频', () => {
     expect(n.issues[0].message).toContain('DIV_256')
   })
 
-  it('ch58x 线性：60MHz 请求 1MHz → 整除 fdiv=60，实际 1MHz', () => {
-    const { nodes } = run(ch582)
+  it('CH58x 系线性：60MHz 请求 1MHz → 整除 fdiv=60，实际 1MHz', () => {
+    const { nodes } = run(ch582, {}, {}, 'ch5xx-hal')
     const n = node(nodes, 'SPI0')
     expect(n.dividerLabel).toBe('÷60 (线性 BRG)')
     expect(n.actualMhz).toBe(1)
     expect(n.issues).toEqual([])
   })
 
-  it('ch58x 线性 clamp 下限：60MHz 请求 100MHz → ÷2，实际 30MHz + warning', () => {
-    const { nodes } = run(ch582, {}, { SPI0: { enabled: true, params: { frequency: 100_000_000 } } })
+  it('ch5xx 拒绝超 Fsys/2：60MHz 请求 100MHz → error，无编造实际频率', () => {
+    const { nodes } = run(ch582, {}, { SPI0: { enabled: true, params: { frequency: 100_000_000 } } }, 'ch5xx-hal')
     const n = node(nodes, 'SPI0')
-    expect(n.dividerLabel).toBe('÷2 (线性 BRG)')
-    expect(n.actualMhz).toBe(30)
-    expect(n.issues[0].message).toContain('÷2')
+    expect(n.actualMhz).toBeNull()
+    expect(n.issues[0].level).toBe('error')
+    expect(n.issues[0].message).toContain('Fsys/2')
   })
 
-  it('ch58x 线性 clamp 上限：60MHz 请求 100kHz → ÷255，实际 235294Hz + warning', () => {
-    const { nodes } = run(ch582, {}, { SPI0: { enabled: true, params: { frequency: 100_000 } } })
+  it('ch5xx 拒绝分频超 255：60MHz 请求 100kHz → error，无 clamp 静默', () => {
+    const { nodes } = run(ch582, {}, { SPI0: { enabled: true, params: { frequency: 100_000 } } }, 'ch5xx-hal')
     const n = node(nodes, 'SPI0')
-    expect(n.dividerLabel).toBe('÷255 (线性 BRG)')
-    expect(n.actualMhz).toBeCloseTo(60 / 255, 9)
-    expect(n.issues[0].message).toContain('÷255')
+    expect(n.actualMhz).toBeNull()
+    expect(n.issues[0].level).toBe('error')
+    expect(n.issues[0].message).toContain('255')
   })
 
   it('未启用实例不产生 warning（节点仍计算 actual）', () => {
@@ -273,27 +274,37 @@ describe('SPI 实际分频', () => {
 
 // ---------- USART ----------
 describe('USART 实际波特率与误差', () => {
-  it('ch58x 60MHz/115200：HAL 特例 DIV13 DL5，误差 0.16% < 3% 无 warning', () => {
-    const { nodes } = run(ch582, {}, { UART0: { enabled: true, params: { baudrate: 115200 } } })
+  it('ch5xx 60MHz/115200：DL=65，误差 0.16% < 2% 无 issue', () => {
+    const { nodes } = run(ch582, {}, { UART0: { enabled: true, params: { baudrate: 115200 } } }, 'ch5xx-hal')
     const n = node(nodes, 'UART0')
-    expect(n.dividerLabel).toBe('DIV 13 DL 5')
+    expect(n.dividerLabel).toBe('DIV 1 DL 65')
     expect(n.actualMhz).toBeCloseTo(0.115384615, 9)
     expect(n.errorPct).toBeCloseTo(0.160256, 4)
     expect(n.issues).toEqual([])
   })
 
-  it('ch58x 20MHz/3Mbaud：DL=1，实际 2.5MHz，误差 -16.7% → warning', () => {
+  it('ch5xx 20MHz/3Mbaud：DL=1，误差 -16.7% 超 2% → error，无编造实际频率', () => {
     const spec = makeSpec(ch58xPc(), 20)
     const { nodes } = run(
       { clock: spec, peripherals: makePeripherals() },
       {},
       { USART1: { enabled: true, params: { baudrate: 3_000_000 } } },
+      'ch5xx-hal',
     )
     const n = node(nodes, 'USART1')
     expect(n.dividerLabel).toBe('DIV 1 DL 1')
-    expect(n.actualMhz).toBe(2.5)
+    expect(n.actualMhz).toBeNull()
     expect(n.errorPct).toBeCloseTo(-16.6667, 3)
-    expect(n.issues[0].level).toBe('warning')
+    expect(n.issues[0].level).toBe('error')
+    expect(n.issues[0].message).toContain('2%')
+  })
+
+  it('无 backend 时按 CH58x 系数据特征选择 ch5xx，与显式 ch5xx-hal 结果一致', () => {
+    const state = { UART0: { enabled: true, params: { baudrate: 115200 } } }
+    const implicit = run(ch582, {}, state)
+    const explicit = run(ch582, {}, state, 'ch5xx-hal')
+    expect(implicit.nodes).toEqual(explicit.nodes)
+    expect(node(implicit.nodes, 'UART0').dividerLabel).toBe('DIV 1 DL 65')
   })
 
   it('ch32 误差边界：1MHz/60643 → BRR16 实际 62500，误差 3.06% > 3% → warning', () => {

@@ -1,5 +1,7 @@
 # ch32-rs-CubeMX 项目记忆
 
+> **退役标注（2026-11-28）**：ch58x-hal SDK 已全面退役（含 legacy opt-in 与 BLE shim），本文相关记录为历史证据，现行口径见仓库 [README.md](../README.md)。
+
 > 供编码 Agent 使用：修改代码前先读本文件。最后更新：2026-11-24。
 
 ## 1. 概述

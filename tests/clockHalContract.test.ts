@@ -17,7 +17,6 @@ const targets = [
   ['CH32X035C8T6', 'ch32-hal'],
   ['CH32H417QEU6', 'ch32-hal'],
   ['CH582M', 'ch5xx-hal'],
-  ['CH582M', 'ch58x-hal'],
 ] as const
 
 function project(chip: string, halBackend = 'ch32-hal', clock?: ProjectConfig['clock']): ProjectConfig {
@@ -166,7 +165,6 @@ describe('时钟 UI 与 HAL 导出路径', () => {
     const ch5xx = resolveClockIssues(clock, hse, 'ch5xx-hal')!
     expect(ch5xx.config.source).toBe('HSE')
     expect(validateClock(clock, ch5xx.config, 'ch5xx-hal')).toEqual([])
-    expect(resolveClockIssues(clock, hse, 'ch58x-hal')).toBeNull()
   })
 
   it('引脚隐式启用的外设参与时钟读数与 HAL 拒绝条件', () => {

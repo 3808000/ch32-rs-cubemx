@@ -239,6 +239,15 @@ function validateDevice(dir) {
   ok(`exti ${exti.entries.length} 条，通道号/IRQ 名通过`)
 
   // ---- 5. clock.json 预设可复现 ----
+  // ch58x-hal 已随旧 SDK 退役：数据只保留 ch5xx-hal 分支（其它 HAL 走顶层映射）。
+  if (clock.codegen.backends?.['ch58x-hal']) {
+    err('clock.json', "codegen.backends['ch58x-hal'] 已随 ch58x-hal 后端退役，请移除")
+  }
+  // 预设映射按芯片默认后端的表校验；无后端表时用顶层映射。显式 fallback 允许无关联常量的档位。
+  const backend = chip.halBackend ?? 'ch32-hal'
+  const backendRecipes = clock.codegen.backends?.[backend]?.presetConstMap
+  const recipes = backendRecipes ?? clock.codegen.presetConstMap
+  const explicitFallback = clock.codegen.fallback === 'explicit'
   for (const p of clock.presets) {
     const cfg = clockLib.presetToConfig(clock, p, clockLib.defaultClock(clock))
     const f = clockLib.computeClock(clock, cfg)
@@ -254,7 +263,9 @@ function validateDevice(dir) {
     }
     const matched = clockLib.matchPreset(clock, cfg)
     if (!matched || matched.id !== p.id) err('clock.json', `预设 ${p.id} 无法被 matchPreset 命中`)
-    if (!clock.codegen.presetConstMap[p.id]) err('clock.json', `预设 ${p.id} 缺 presetConstMap 映射`)
+    if (!recipes[p.id] && !(backendRecipes && explicitFallback)) {
+      err('clock.json', `预设 ${p.id} 缺 presetConstMap 映射`)
+    }
   }
   ok(`clock 预设 ${clock.presets.length} 个全部可复现且可命中`)
 

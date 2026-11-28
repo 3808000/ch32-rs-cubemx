@@ -1,5 +1,7 @@
 # M11 CH58x 后端契约（子智能体施工依据）
 
+> **退役标注（2026-11-28）**：ch58x-hal SDK 已全面退役，CH582M 唯一 SDK 为 ch5xx-hal，本文为历史契约证据，现行口径见仓库 [README.md](../README.md)。
+
 > 真相源：`/home/teze/CH32/CubeMX/reference/ch58x-hal` @ `611954e40cc4a562f0c4756ab4c0a935af6158df`（ch58x-hal 0.0.2）。
 > 本文所有 API 均经源码逐字核实（4 份调研报告，2026-11-17）。**禁止生成本文未列出的 HAL API。**
 > 仓库：`/home/teze/CH32/CubeMX/ch32-rs-cubemx`。分层规则见 docs/ARCHITECTURE.md（model 不依赖上层）。

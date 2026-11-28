@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 端到端编译验证：vite-node 跑浏览器同一份生成逻辑 → 临时目录 → cargo build。
-// 用法：npm run verify:build [-- --chip CH582M] [--embassy] [--ble [--clock32k lsi|lse]] [--legacy-hal] [--hal-backend <id>] [--clock-matrix]
-//   CH582 默认走 ch5xx-hal；--legacy-hal 或 --hal-backend ch58x-hal 走 legacy。
-// 环境变量：CH32_HAL_DIR / CH58X_HAL_DIR / CH5XX_HAL_DIR（本地 HAL 路径，加速）、
+// 用法：npm run verify:build [-- --chip CH582M] [--embassy] [--ble [--clock32k lsi|lse]] [--hal-backend <id>] [--clock-matrix]
+//   CH582 默认走 ch5xx-hal；旧 ch58x-hal（含 --legacy-hal）已随 SDK 退役，传入即报错退出。
+// 环境变量：CH32_HAL_DIR / CH5XX_HAL_DIR（本地 HAL 路径，加速）、
 //           CH5XX_DATA_DIR（ch5xx-hal build.rs 的兄弟数据目录）、CH32_HAL_REV（覆盖锁定 rev）
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -26,11 +26,17 @@ if (!['lse', 'lsi'].includes(clock32k) || (process.argv.includes('--clock32k') &
   console.error('--clock32k 需与 --ble 一起使用，取值为 lse 或 lsi')
   process.exit(2)
 }
-// M17：CH582 默认 ch5xx-hal；--legacy-hal 或 --hal-backend <id> 覆盖（legacy 用于 ch58x 回归）
-const legacyHal = process.argv.includes('--legacy-hal')
+// ch58x-hal 随旧 SDK 退役：显式使用旧路径必须立即失败，不能静默构建成 ch5xx 档。
 const halBackendArg = argOf('--hal-backend', '')
+if (process.argv.includes('--legacy-hal')) {
+  console.error('--legacy-hal 已移除：ch58x-hal 后端随旧 SDK 退役，请迁移到默认 ch5xx-hal（删除该选项）')
+  process.exit(2)
+}
+if (halBackendArg === 'ch58x-hal' || process.argv.includes('--hal-backend=ch58x-hal')) {
+  console.error('--hal-backend ch58x-hal 已移除：请迁移到 ch5xx-hal（或芯片默认后端）')
+  process.exit(2)
+}
 const halDir = process.env.CH32_HAL_DIR ?? path.resolve(root, '../reference/ch32-hal')
-const hal58xDir = process.env.CH58X_HAL_DIR ?? path.resolve(root, '../reference/ch58x-hal')
 const hal5xxDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
 const hal5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(hal5xxDir), 'ch5xx-data')
 
@@ -68,7 +74,6 @@ function proxyAlive(proxyUrl) {
   }
 }
 if (fs.existsSync(halDir)) env.CH32_HAL_DIR = halDir
-if (fs.existsSync(hal58xDir)) env.CH58X_HAL_DIR = hal58xDir
 if (fs.existsSync(hal5xxDir)) env.CH5XX_HAL_DIR = hal5xxDir
 if (fs.existsSync(hal5xxDataDir)) env.CH5XX_DATA_DIR = hal5xxDataDir
 
@@ -81,11 +86,10 @@ function chipInfo(chip) {
   }
 }
 
-/** 本次构建使用的 HAL 后端：显式参数 > --legacy-hal > chip.halBackend。 */
+/** 本次构建使用的 HAL 后端：显式参数 > chip.halBackend。 */
 function backendOf(chip) {
   const info = chipInfo(chip)
   if (halBackendArg) return halBackendArg
-  if (legacyHal) return info?.legacyHalBackend ?? info?.halBackend ?? 'ch32-hal'
   return info?.halBackend ?? 'ch32-hal'
 }
 

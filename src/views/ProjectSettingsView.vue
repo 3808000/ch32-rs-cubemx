@@ -11,7 +11,7 @@ import { Expand, Fold, FolderOpened, Menu, Promotion } from '@element-plus/icons
 import type { BleConfig, ConflictPolicyMode, ConflictResolution, FileGroup } from '@/model/types'
 import { useProjectStore } from '@/controllers/project'
 import { useBleFields } from '@/components/peripherals/useBleFields'
-import { HAL_GIT, CH58X_HAL_GIT, CH58X_HAL_REV } from '@/model/codegen/halRev'
+import { HAL_GIT } from '@/model/codegen/halRev'
 import { CH5XX_HAL_GIT, CH5XX_HAL_REV } from '@/model/codegen/ch5xx'
 import { BLE_NAME_BUDGET } from '@/model/conflicts/rules/bleRules'
 import { storagePreview, wizardIsDesktop } from '@/components/home/CreateProjectWizard.vue'
@@ -26,32 +26,26 @@ const store = useProjectStore()
 
 // ---- General（M9：名称与存储位置创建时设定，此处只读） ----
 const chip = computed(() => store.deviceData.chip)
-/** M17：生效 HAL 后端（工程覆盖 > 历史 legacy > chip 默认），设置页一切后端相关文案以它为准。 */
+/** 生效 HAL 后端（显式值 > chip 声明默认），设置页一切后端相关文案以它为准。 */
 const backend = computed(() => store.effectiveHalBackend)
 const isCh5xx = computed(() => backend.value === 'ch5xx-hal')
-/** legacy ch58x 后端被选中（仅 CH582 等声明 legacyHalBackend 的芯片可能为 true）。 */
-const isCh58x = computed(() => backend.value === 'ch58x-hal')
-/** M19：芯片是否有 BLE 能力由数据声明（peripherals.ble）决定；M19.5：新开 BLE 仅限芯片默认 HAL 后端。 */
+/** M19：芯片是否有 BLE 能力由数据声明（peripherals.ble）决定；新开 BLE 仅限芯片默认 HAL 后端。 */
 const supportsBle = computed(() => !!store.deviceData.peripherals.ble)
-/** M19.5：BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可新开；legacy 后端可关不可新开（不自动切换）。 */
+/** BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可新开；不匹配后端可关不可新开（不自动切换）。 */
 const bleHalReady = computed(() => backend.value === chip.value.halBackend)
 const toolchain = computed(() => {
   // ch5xx：nightly + rust-src（[unstable] build-std=core，三档一致）
   if (isCh5xx.value) return 'nightly + rust-src（build-std=core）'
-  // legacy ch58x：embassy 档 nightly；blocking 档 stable（legacy 不再支持 BLE 导出）
-  if (isCh58x.value) return runtime.value === 'embassy' ? 'nightly' : 'stable'
   return chip.value.nightly ? 'nightly + rust-src' : 'stable'
 })
-/** HAL rev 显示后端感知：ch5xx/ch58x 工程生成物用各自 HAL 的 rev（config.hal.rev 是 ch32 口径）。 */
-const effectiveHalRev = computed(() =>
-  isCh5xx.value ? CH5XX_HAL_REV : isCh58x.value ? CH58X_HAL_REV : store.halRev,
-)
+/** HAL rev 显示后端感知：ch5xx 工程生成物用 ch5xx HAL 的 rev（config.hal.rev 是 ch32 口径）。 */
+const effectiveHalRev = computed(() => (isCh5xx.value ? CH5XX_HAL_REV : store.halRev))
 const halRevShort = computed(() => effectiveHalRev.value.slice(0, 12))
 const halRevUrl = computed(() => {
-  const git = isCh5xx.value ? CH5XX_HAL_GIT : isCh58x.value ? CH58X_HAL_GIT : HAL_GIT
+  const git = isCh5xx.value ? CH5XX_HAL_GIT : HAL_GIT
   return `${git.replace(/\.git$/, '')}/commit/${effectiveHalRev.value}`
 })
-/** ch5xx 的芯片 feature 是 family 小写（ch582）；legacy 用 chip.json 的 halFeature。 */
+/** ch5xx 的芯片 feature 是 family 小写（ch582）；其余用 chip.json 的 halFeature。 */
 const halFeatureLabel = computed(() => (isCh5xx.value ? chip.value.family.toLowerCase() : chip.value.halFeature))
 const storage = computed(() => storagePreview(wizardIsDesktop(), store.projectName))
 
@@ -61,8 +55,8 @@ const storage = computed(() => storagePreview(wizardIsDesktop(), store.projectNa
 type RuntimeKind = 'blocking' | 'embassy' | 'rtic'
 const runtime = computed<RuntimeKind>(() => (store.features.embassy ? 'embassy' : 'blocking'))
 const embassySupported = computed(() => !(chip.value.unsupportedFeatures ?? []).includes('embassy'))
-/** ch5xx/ch58x 都属于 CH58x 家族后端：Runtime 面板显示额外能力边界标注。 */
-const isCh58xFamily = computed(() => isCh5xx.value || isCh58x.value)
+/** ch5xx 属 CH58x 家族后端：Runtime 面板显示额外能力边界标注。 */
+const isCh58xFamily = computed(() => isCh5xx.value)
 
 // ---- BLE（M12/M19：数据声明的片上外设；数据驱动写 store.ble） ----
 const BLE_GAP_NAME_MAX = 248
@@ -100,20 +94,13 @@ const bleRoleDesc = computed(() => bleRoleOptions.find((o) => o.value === store.
 function setBleEnabled(v: boolean) {
   // M19.5：不再强制开启 embassy（wchble 生成用协作轮询，运行时偏好独立保留）。
   store.setFeatures({ ble: v })
-  if (store.features.ble !== v) return // store 守卫拒绝（legacy HAL 新开），已提示
+  if (store.features.ble !== v) return // store 守卫拒绝（无能力/非默认后端新开），已提示
   store.notify(
     v
       ? `BLE 已启用：后端 wchble + Trouble（无 blob），导出含 vendor/wchble 与 vendor/trouble-host；32K 低频域固定 LSE（外部 32.768kHz 晶振）`
       : 'BLE 已停用（运行时设置保持不变）',
     v ? 'warning' : 'info',
   )
-}
-
-/** M17：切换 HAL 后端（CH582 等有 legacy 的芯片）。 */
-function setHalBackend(value: string) {
-  store.setHalBackend(value)
-  const label = value === chip.value.legacyHalBackend ? 'legacy' : '默认'
-  store.notify(`HAL 后端已切换为 ${value}（${label}）`, 'info')
 }
 
 function setBleRole(role: BleConfig['role']) {
@@ -168,14 +155,6 @@ const {
 
 // 子项文案随生效 HAL 后端变化（M11/M17：vendor/<hal> 目录名）
 const generationItems = computed(() => generationItemsFor(backend.value))
-
-/** HAL 后端下拉项（仅声明 legacyHalBackend 的芯片显示）：默认后端 + legacy。 */
-const halBackendOptions = computed(() => {
-  const out: { value: string; label: string }[] = []
-  if (chip.value.halBackend) out.push({ value: chip.value.halBackend, label: `${chip.value.halBackend}（默认）` })
-  if (chip.value.legacyHalBackend) out.push({ value: chip.value.legacyHalBackend, label: `${chip.value.legacyHalBackend}（legacy）` })
-  return out
-})
 
 // ---- Advanced ----
 const groupPolicies: { group: string; paths: string; policy: string }[] = [
@@ -347,7 +326,7 @@ function onGenerate() {
               <div class="ps-label">Rust toolchain</div>
               <div class="ps-value">
                 {{ toolchain }}
-                <span class="ps-note">{{ isCh5xx ? 'nightly + rust-src：[unstable] build-std=["core"]（三档一致）' : isCh58x ? (bleEnabled ? 'BLE 档固定 stable（busy-poll，无 nightly feature）' : runtime === 'embassy' ? 'embassy 档需 nightly（impl_trait_in_assoc_type）' : '标准 rustup target') : (chip.nightly ? 'build-std=core（自定义 target）' : '稳定版 target') }}</span>
+                <span class="ps-note">{{ isCh5xx ? 'nightly + rust-src：[unstable] build-std=["core"]（三档一致）' : (chip.nightly ? 'build-std=core（自定义 target）' : '稳定版 target') }}</span>
               </div>
             </div>
             <div class="ps-row">
@@ -369,30 +348,6 @@ function onGenerate() {
       <div id="ps-runtime" class="ps-section">
         <CollapsiblePanel v-model:open="open.runtime" title="Runtime">
           <div class="ps-rows">
-            <!-- M17：仅当芯片声明 legacyHalBackend 时显示（CH582：ch5xx-hal 默认 / ch58x-hal legacy） -->
-            <div v-if="chip.legacyHalBackend" class="ps-row">
-              <div class="ps-label">HAL 后端</div>
-              <div class="ps-value ps-runtime-value">
-                <el-select
-                  :model-value="backend"
-                  size="small"
-                  style="width: 220px"
-                  @change="setHalBackend(String($event))"
-                >
-                  <el-option
-                    v-for="opt in halBackendOptions"
-                    :key="opt.value"
-                    :label="opt.label"
-                    :value="opt.value"
-                  />
-                </el-select>
-                <span class="ps-note">
-                  {{ isCh5xx
-                    ? 'ch5xx-hal：上游重写版，nightly + build-std；BLE 走 wchble + Trouble（无 blob）'
-                    : 'ch58x-hal：legacy 后端（stable），保留旧工程生成结果' }}
-                </span>
-              </div>
-            </div>
             <div class="ps-row">
               <div class="ps-label">运行时</div>
               <div class="ps-value ps-runtime-value">
@@ -412,14 +367,10 @@ function onGenerate() {
                       : runtime === 'embassy'
                         ? isCh5xx
                           ? 'embassy 档：time-driver-tmr0；hal::init 内部初始化时间驱动（无 hal::embassy::init）'
-                          : isCh58x
-                            ? '生成 embassy 异步工程：GPIO 异步等待与 Timer；UART/SPI/I2C/ADC 按阻塞 API 初始化'
-                            : '生成 embassy 异步工程：main.rs 使用 #[embassy_executor::main]，外设按 async API 初始化'
+                          : '生成 embassy 异步工程：main.rs 使用 #[embassy_executor::main]，外设按 async API 初始化'
                         : isCh5xx
                           ? '生成阻塞式工程：nightly + build-std；main.rs 使用 #[qingke_rt::entry]，外设按 blocking API 初始化'
-                          : isCh58x
-                            ? '生成阻塞式工程：main.rs 使用 #[qingke_rt::entry]，外设按 blocking API 初始化'
-                            : '生成阻塞式工程：main.rs 使用 #[entry]，外设按 blocking API 初始化'
+                          : '生成阻塞式工程：main.rs 使用 #[entry]，外设按 blocking API 初始化'
                   }}
                 </span>
               </div>
@@ -428,9 +379,7 @@ function onGenerate() {
               <div class="ps-label"></div>
               <div class="ps-value">
                 <span class="ps-note">
-                  {{ isCh5xx
-                    ? 'ch5xx-hal 后端：embassy 档提供 GPIO 异步等待与 Timer（time-driver-tmr0）；SPI/I2C/UART 的 async 驱动上游已实现，本期生成器仍生成阻塞初始化。BLE 见下方 BLE 节（wchble）。'
-                    : 'ch58x-hal（legacy）后端：embassy 档提供 GPIO 异步等待与 Timer；UART/SPI/I2C/ADC 仍为阻塞驱动（HAL 无异步外设实现）。BLE 仅支持 ch5xx-hal（wchble + Trouble），legacy 不可新开 BLE。' }}
+                  ch5xx-hal 后端：embassy 档提供 GPIO 异步等待与 Timer（time-driver-tmr0）；SPI/I2C/UART 的 async 驱动上游已实现，本期生成器仍生成阻塞初始化。BLE 见下方 BLE 节（wchble）。
                 </span>
               </div>
             </div>
@@ -451,7 +400,7 @@ function onGenerate() {
             <div class="ps-row">
               <div class="ps-label">rtic</div>
               <div class="ps-value">
-                <span class="ps-note">{{ isCh5xx ? 'ch5xx-hal' : isCh58x ? 'ch58x-hal' : 'ch32-hal' }} 尚未提供 RTIC 支持，待 HAL 上游核实后再开放（不臆造生成路径）。</span>
+                <span class="ps-note">{{ isCh5xx ? 'ch5xx-hal' : 'ch32-hal' }} 尚未提供 RTIC 支持，待 HAL 上游核实后再开放（不臆造生成路径）。</span>
               </div>
             </div>
             <div class="ps-row">
@@ -462,9 +411,7 @@ function onGenerate() {
                   {{
                     isCh5xx
                       ? 'ch5xx-hal 后端暂未提供调试打印：生成时按警告忽略，不阻塞生成'
-                      : isCh58x
-                        ? 'ch58x-hal 后端暂未提供调试打印：生成时按警告忽略，不阻塞生成'
-                        : 'main.rs 内生成 println!（经 ch32-hal 的调试串口输出）'
+                      : 'main.rs 内生成 println!（经 ch32-hal 的调试串口输出）'
                   }}
                 </span>
               </div>
@@ -484,7 +431,7 @@ function onGenerate() {
                 <span class="ps-note" :class="{ 'ps-runtime-warn': !bleHalReady }">
                   {{ bleHalReady
                     ? '开启后生成 src/generated/ble.rs（wchble + Trouble）与启动入口'
-                    : `当前 HAL 后端为 ${backend}（legacy）：BLE 仅支持 ${chip.halBackend}，请在上方切换后端后再启用（不会自动切换）；已启用的历史配置可关闭` }}
+                    : `当前 HAL 后端为 ${backend}：BLE 仅支持 ${chip.halBackend}（wchble + Trouble）；请调整工程后端后再启用（不会自动切换），已启用的历史配置可关闭` }}
                 </span>
               </div>
             </div>
@@ -492,7 +439,7 @@ function onGenerate() {
           <p class="ps-note ps-ble-note">
             BLE 导出使用 wchble 协作轮询运行时：{{ isCh5xx
               ? 'ch5xx-hal 不提供 BLE：生成器接入 wchble（RF/LL/软 HCI）与 Trouble Host（GAP/ATT/GATT），不链接任何 WCH BLE 二进制。'
-              : 'legacy ch58x-hal 不支持 BLE 导出（官方/自研栈与 blob shim 支持已取消）：请切换到 ch5xx-hal 后端，或关闭 BLE。' }}
+              : `当前后端不支持 BLE 导出：请使用 ${chip.halBackend} 后端（wchble + Trouble），或关闭 BLE。` }}
             32K 低频域缺省 LSE（外部 32.768kHz 晶振，官方模组标配；M14 实机连接建立已验证），导出要求 LSE。
             PA10/PA11（X32KI/X32KO）仍按 M12 契约保留不可分配。
             ATT MTU 协商上限为 64。配对与绑定不在首版导出范围。

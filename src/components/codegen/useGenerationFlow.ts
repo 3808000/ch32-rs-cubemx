@@ -47,7 +47,7 @@ export interface GenerationItem {
 
 /**
  * 生成子项清单（页内复选框；与 CubeMX2 的 General Setup 决议同位）。
- * vendorHal 文案随芯片 HAL 后端变化（M11：ch32-hal / ch58x-hal），其余项后端无关。
+ * vendorHal 文案随芯片 HAL 后端变化（ch32-hal / ch5xx-hal），其余项后端无关。
  */
 export function generationItemsFor(halBackend?: string): GenerationItem[] {
   const hal = halBackend ?? 'ch32-hal'
@@ -155,7 +155,7 @@ export function useGenerationFlow() {
       notes: [
         ...(selection.vendorHal
           ? [
-              // M11/M17：按生效 HAL 后端标注实际内嵌目录（ch32-hal / ch58x-hal / ch5xx-hal）
+              // 按生效 HAL 后端标注实际内嵌目录（ch32-hal / ch5xx-hal）
               `ZIP 内含 vendor/${store.effectiveHalBackend} 完整 HAL 源码。`,
             ]
           : []),

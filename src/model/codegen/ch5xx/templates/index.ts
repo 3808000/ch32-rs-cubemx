@@ -1,4 +1,4 @@
-// ch5xx 后端模板出口（EJS 字符串，风格对齐 ch32/ch58x templates/）。
+// ch5xx 后端模板出口（EJS 字符串，风格对齐 ch32 templates/）。
 export { CLOCK_RS_TPL } from './clockRs'
 export { PINS_RS_TPL } from './pinsRs'
 export { USART_RS_TPL } from './usartRs'

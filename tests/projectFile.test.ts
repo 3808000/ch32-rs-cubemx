@@ -151,8 +151,8 @@ describe('parseProjectFile unlockedPins 校验', () => {
   })
 })
 
-describe('parseProjectFile halBackend 往返（M17 D1）', () => {
-  it('ch5xx-hal 显式后端在解析/序列化后保留', () => {
+describe('parseProjectFile halBackend 往返（ch58x-hal 可选后端已移除）', () => {
+  it('ch5xx-hal 显式后端在解析/序列化后保留（兼容外部合法字段）', () => {
     const config = expectConfig(
       JSON.stringify({ version: 1, chip: 'CH582M', halBackend: 'ch5xx-hal' }),
     )
@@ -160,19 +160,21 @@ describe('parseProjectFile halBackend 往返（M17 D1）', () => {
     expect(expectConfig(serializeProjectFile(config))).toEqual(config)
   })
 
-  it('legacy ch58x-hal 显式后端在解析/序列化后保留', () => {
-    const config = expectConfig(
-      JSON.stringify({ version: 1, chip: 'CH582M', halBackend: 'ch58x-hal' }),
-    )
-    expect(config.halBackend).toBe('ch58x-hal')
-    expect(expectConfig(serializeProjectFile(config)).halBackend).toBe('ch58x-hal')
-  })
-
-  it('历史 CH582 工程缺 halBackend → 字段保持缺省（由 resolveHalBackend 走 legacy）', () => {
+  it('历史 CH582 工程缺 halBackend → 字段保持缺省（resolveHalBackend 按芯片声明解析）', () => {
     const config = expectConfig(JSON.stringify({ version: 1, chip: 'CH582M' }))
     expect(config.halBackend).toBeUndefined()
     expect('halBackend' in config).toBe(false)
     // 序列化也不凭空写入后端字段（保持逐字节兼容的往返形状）
     expect(serializeProjectFile(config)).not.toContain('halBackend')
+  })
+
+  it('显式未知值（含已退役 ch58x-hal）原样保留，不做兼容改写，由生成器现有错误阻止', () => {
+    for (const backend of ['other-hal', 'ch58x-hal']) {
+      const config = expectConfig(
+        JSON.stringify({ version: 1, chip: 'CH582M', halBackend: backend }),
+      )
+      expect(config.halBackend).toBe(backend)
+      expect(expectConfig(serializeProjectFile(config)).halBackend).toBe(backend)
+    }
   })
 })

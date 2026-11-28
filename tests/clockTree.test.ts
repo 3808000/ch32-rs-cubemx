@@ -1305,14 +1305,12 @@ describe('M16 diagram 驱动布局', () => {
     }
   })
 
-  it('CH582 的 SysTick 随工程选定的 HAL 后端使用 HCLK 或 HCLK÷8', () => {
+  it('CH582 的 SysTick 在 ch5xx-hal 下使用 HCLK', () => {
     const { clock: spec, peripherals } = getDeviceData('CH582M')
     const cfg = defaultClock(spec)
     const freqs = computeClock(spec, cfg)
-    for (const [halBackend, div] of [['ch5xx-hal', 1], ['ch58x-hal', 8]] as const) {
-      const tree = buildClockTree(spec, cfg, freqs, undefined, { peripherals, state: {}, periFreqs: [], halBackend })
-      expect(tree.nodes.find((node) => node.id === 'SYSTICK')?.outMhz).toBe(freqs.hclkMhz / div)
-    }
+    const tree = buildClockTree(spec, cfg, freqs, undefined, { peripherals, state: {}, periFreqs: [], halBackend: 'ch5xx-hal' })
+    expect(tree.nodes.find((node) => node.id === 'SYSTICK')?.outMhz).toBe(freqs.hclkMhz)
   })
 
   it('X035 的 USBCLK 经过独立 HSI 支路，AHB 分频只降低 HCLK 和定时器频率', () => {

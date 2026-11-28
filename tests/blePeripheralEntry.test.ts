@@ -1,6 +1,6 @@
 // M19：BLE 作为数据驱动的片上外设入口（列表/工作区/冲突）。
 // M19.5：唯一栈 wchble + Trouble——ble 能力存在即接入，无后端列表；
-// 弃用的 ble.backend 一律忽略；HAL 侧导出阻塞由 legacy 生成器负责（规则不重复拦截）。
+// HAL 侧阻塞由生成层负责（规则不重复拦截）。
 import { describe, expect, it } from 'vitest'
 import type { BleConfig, ProjectConfig } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
@@ -8,7 +8,6 @@ import { getDeviceData } from '@/model/device'
 import { derivePeriCategories } from '@/components/PeripheralList.vue'
 import { defaultClock, presetToConfig } from '@/model/clock'
 import { checkConflicts } from '@/model/conflicts'
-import { parseProjectFile, serializeProjectFile } from '@/services/projectFile'
 
 const ch582 = getDeviceData('CH582M')
 const v003 = getDeviceData('CH32V003F4P6')
@@ -62,25 +61,6 @@ describe('Peripherals 列表', () => {
 
   it('非 BLE 芯片分类不含 Wireless', () => {
     expect(derivePeriCategories(v003).some((c) => c.key === 'wireless')).toBe(false)
-  })
-})
-
-describe('弃用 backend 字段忽略（M19.5）', () => {
-  it('缺省不写 backend；任意旧值（显式 wchble/shim/自研）解析后丢弃，其余参数与启用位保留', () => {
-    const base = config()
-    expect(serializeProjectFile(base)).not.toContain('"backend"')
-    for (const backend of ['wchble', 'shim', 'custom-stack']) {
-      const raw = JSON.parse(serializeProjectFile(base))
-      raw.ble.backend = backend
-      const parsed = parseProjectFile(JSON.stringify(raw))
-      expect('config' in parsed).toBe(true)
-      if ('config' in parsed) {
-        expect(parsed.config.ble).not.toHaveProperty('backend')
-        expect(parsed.config.ble).toEqual(DEFAULT_BLE_CONFIG)
-        expect(parsed.config.features.ble).toBe(true)
-        expect(serializeProjectFile(parsed.config)).not.toContain('"backend"')
-      }
-    }
   })
 })
 
@@ -146,7 +126,7 @@ describe('BLE 资源冲突', () => {
     expect(out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
   })
 
-  it('fixture 省略 halBackend（按旧工程走 ch58x-hal）→ 规则不重复阻塞 HAL（留给 legacy 生成器）', () => {
+  it('fixture 省略 halBackend（历史工程按芯片默认 ch5xx-hal 解析）→ 无 BLE_BACKEND_UNSUPPORTED', () => {
     const cfg = config()
     delete cfg.halBackend
     const out = checkConflicts(cfg, ch582)

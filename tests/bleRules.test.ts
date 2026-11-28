@@ -1,8 +1,8 @@
 // BLE 冲突规则单元测试（M12，契约 D3/D7；M19.5 唯一栈 wchble + Trouble）：
 // 覆盖各冲突码的触发/不触发、设备名 UTF-8 字节边界、MAC 格式与"BLE 未启用零冲突"。
 // M19.5：BLE 不再强绑 embassy（wchble 生成用协作轮询）；设备无 BLE 能力明确阻塞。
-// 注：fixture 省略 halBackend 时按旧工程解析为 legacy ch58x-hal——HAL 侧导出阻塞
-// 由 legacy 生成器负责，本规则不重复拦截（避免双重报错）。
+// 注：fixture 省略 halBackend 时按芯片默认后端解析；HAL 侧阻塞由生成器负责，
+// 本规则不重复拦截（避免双重报错）。
 import { describe, expect, it } from 'vitest'
 import type { BleConfig, Conflict, PinAssignment, ProjectConfig, PeripheralState } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
@@ -39,7 +39,7 @@ function makeConfig(
     version: 1,
     chip,
     projectName: 'ble-test',
-    // 省略 halBackend：历史 cube.json 兼容路径（resolveHalBackend → legacy）
+    // 省略 halBackend：历史 cube.json（按芯片默认后端解析）
     ...(opts.halBackend ? { halBackend: opts.halBackend } : {}),
     pins: opts.pins ?? [],
     naming: { prefix: '' },
@@ -108,15 +108,10 @@ describe('设备能力与 HAL 阻塞分工（M19.5）', () => {
     expect(bleCodes(out)).toEqual(['BLE_BACKEND_UNSUPPORTED'])
   })
 
-  it('fixture 省略 halBackend（按旧工程走 ch58x-hal）→ 规则不重复阻塞 HAL（留给 legacy 生成器）', () => {
+  it('fixture 省略 halBackend（历史 cube.json）→ 规则不重复阻塞 HAL（留给生成器）', () => {
     const cfg = makeConfig()
     expect(cfg.halBackend).toBeUndefined()
     const out = checkConflicts(cfg, data)
-    expect(byCode(out, 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
-  })
-
-  it('显式 legacy halBackend → 规则同样不报 HAL 阻塞（导出阻塞由 legacy 生成器负责）', () => {
-    const out = checkConflicts(makeConfig({ halBackend: 'ch58x-hal' }), data)
     expect(byCode(out, 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
   })
 })

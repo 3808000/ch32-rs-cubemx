@@ -104,14 +104,6 @@ export function clockExportIssue(spec: ClockData, cfg: ClockConfig, backend = 'c
     if (!preset || !spec.codegen.presetConstMap[preset.id]) {
       message = '当前 SYSCLK 与总线组合没有 HAL 预设配方，请选择支持的预设'
     }
-  } else if (backend === 'ch58x-hal') {
-    const div = cfg.pll?.div
-    if (cfg.source !== 'PLL') {
-      message = `ch58x-hal 后端仅生成 PLL 时钟；${cfg.source} 仅用于时钟树预览`
-    } else if (div === undefined || !Number.isInteger(div) || div < 2 || div > 31) {
-      node = 'PLL'
-      message = `ch58x-hal 的 PLL 分频必须为 2..=31（5 位寄存器），当前 div=${String(div ?? '未配置')}`
-    }
   } else if (backend === 'ch5xx-hal' && cfg.source === 'HSE') {
     const div = sysclkSourceDivider(spec, 'HSE', cfg)
     const mhz = computeClock(spec, cfg).sysclkMhz

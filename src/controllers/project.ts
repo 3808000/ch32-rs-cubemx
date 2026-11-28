@@ -31,7 +31,7 @@ interface PinOverwriteEntry {
 
 interface ProjectState {
   chip: string
-  /** 工程级 HAL 后端覆盖（M17）：undefined = 按 chip 缺省解析（历史工程 → legacyHalBackend） */
+  /** 工程级 HAL 后端：undefined = 按 chip 声明解析（resolveHalBackend）；显式值原样保留 */
   halBackend?: string
   projectName: string
   assignments: PinAssignment[]
@@ -100,7 +100,7 @@ export const useProjectStore = defineStore('project', {
     clockConfig(): ClockConfig {
       return mergeClockConfig(this.deviceData.clock, this.clock ?? undefined)
     },
-    /** 生效 HAL 后端（M17）：显式覆盖 > 历史工程 legacy > chip 默认。 */
+    /** 生效 HAL 后端：显式值 > chip 声明默认；未知值由生成器现有错误阻止。 */
     effectiveHalBackend(): string {
       return resolveHalBackend(this, this.deviceData)
     },
@@ -359,9 +359,8 @@ export const useProjectStore = defineStore('project', {
     setFeatures(f: Partial<{ embassy: boolean; debugPrint: boolean; ble: boolean }>) {
       const next = { ...this.features, ...f }
       // M19.5：BLE 不再强绑 embassy（wchble 生成用协作轮询），运行时偏好独立保留。
-      // 新开守卫：无 BLE 能力的芯片一律拒绝；有能力的芯片在 legacy HAL 下可关不可新开，
+      // 新开守卫：无 BLE 能力的芯片一律拒绝；有能力的芯片在非默认后端下可关不可新开，
       // 不自动切换 HAL 后端。旧导入（loadConfig）不受此限：启用位保留，预检由规则报错。
-      // HAL 侧导出阻塞由 legacy 生成器负责，此处仅拦 UI/交互层的新开动作。
       if (f.ble && !this.features.ble) {
         const chipData = this.deviceData.chip
         if (!this.deviceData.peripherals.ble) {
@@ -370,7 +369,7 @@ export const useProjectStore = defineStore('project', {
         }
         if (this.effectiveHalBackend !== chipData.halBackend) {
           this.notify(
-            `BLE 仅支持 ${chipData.halBackend ?? '芯片默认'} 后端（wchble + Trouble）；请先在 Project settings → Runtime 切换 HAL 后端再启用 BLE（不会自动切换）`,
+            `BLE 仅支持 ${chipData.halBackend ?? '芯片默认'} 后端（wchble + Trouble）；当前 HAL 后端为 ${this.effectiveHalBackend}，请先调整工程后端再启用 BLE（不会自动切换）`,
             'warning',
           )
           return
@@ -390,7 +389,7 @@ export const useProjectStore = defineStore('project', {
       this.markDirty()
     },
 
-    /** 切换 HAL 后端（M17；undefined = 回到芯片缺省解析）。 */
+    /** 设置 HAL 后端（undefined = 回到芯片缺省解析）；显式值原样保留，未知值由生成器报错。 */
     setHalBackend(backend: string | undefined) {
       this.halBackend = backend || undefined
       this.markDirty()
@@ -424,7 +423,8 @@ export const useProjectStore = defineStore('project', {
     /** 导入工程配置（兼容缺省字段）。 */
     loadConfig(cfg: Partial<ProjectConfig>) {
       if (cfg.chip) this.chip = cfg.chip
-      // M17：历史 cube.json 无 halBackend → undefined（由 resolveHalBackend 走 legacy）
+      // HAL 后端：缺省 → undefined（resolveHalBackend 按芯片声明解析）；显式值原样保留，
+      // 不做旧值兼容改写（含已退役 ch58x-hal），未知值由生成器现有错误阻止。
       this.halBackend = typeof cfg.halBackend === 'string' && cfg.halBackend !== '' ? cfg.halBackend : undefined
       if (cfg.projectName) this.projectName = cfg.projectName
       this.assignments = (cfg.pins ?? []).map((p) => ({ ...p, params: p.params ?? {} }))
@@ -437,12 +437,8 @@ export const useProjectStore = defineStore('project', {
       this.dma = Array.isArray(cfg.dma) ? cfg.dma : []
       this.conflictPolicy = cfg.conflictPolicy ?? { mode: 'safe' }
       this.features = { embassy: false, debugPrint: true, ble: false, ...(cfg.features ?? {}) }
-      // BLE 配置：缺省/旧工程回退 DEFAULT_BLE_CONFIG；运行时偏好（embassy）原样保留。
-      // M19.5：弃用的 ble.backend（wchble/shim/自研等任意值）一律忽略（本地恢复不走
-      // parseProjectFile，需在此剥离），其余 BLE 参数与启用位保持，重新保存不输出 backend。
-      const bleIn = cfg.ble ? { ...DEFAULT_BLE_CONFIG, ...cfg.ble } : { ...DEFAULT_BLE_CONFIG }
-      delete (bleIn as { backend?: unknown }).backend
-      this.ble = bleIn
+      // BLE 配置：缺省回退 DEFAULT_BLE_CONFIG；已声明字段原样合并，不做旧值兼容改写。
+      this.ble = cfg.ble ? { ...DEFAULT_BLE_CONFIG, ...cfg.ble } : { ...DEFAULT_BLE_CONFIG }
       this.halRev = cfg.hal?.rev ?? HAL_REV
       // 旧工程缺 unlockedPins 时置空；运行时数据可能被手改，过滤掉非字符串
       this.unlocked = Array.isArray(cfg.unlockedPins)
@@ -456,10 +452,10 @@ export const useProjectStore = defineStore('project', {
     },
 
     switchDevice(chip: string) {
-      // M17：新建/切换芯片时显式写默认后端；无 legacy 的芯片不写（保持 ch32 cube.json 不变）。
+      // 新建/切换芯片时显式写默认后端；未声明后端的芯片（ch32）不写（保持 cube.json 不变）。
       // 同芯片再次「新建工程」也要回到默认，故赋值放在提前返回之前。
       const chipData = getDeviceData(chip)
-      this.halBackend = chipData.chip.legacyHalBackend ? (chipData.chip.halBackend ?? undefined) : undefined
+      this.halBackend = chipData.chip.halBackend ?? undefined
       this.pinOverwriteHistory = []
       if (chip === this.chip) return
       this.chip = chip

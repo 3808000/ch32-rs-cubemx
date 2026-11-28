@@ -22,12 +22,10 @@ function argOf(name: string, fallback: string): string {
 const chip = argOf('--chip', 'CH32V003F4P6')
 const out = argOf('--out', '')
 const embassy = process.argv.includes('--embassy')
-// --ble：ch58x / ch5xx 后端（各自 BLE 路径），其它后端直接报错退出（诚实失败而非静默忽略）
+// --ble：wchble + Trouble 生成路径（唯一 BLE 栈）；其它后端由生成器返回错误
 const ble = process.argv.includes('--ble')
 const clock32k = argOf('--clock32k', 'lse') === 'lsi' ? 'lsi' : 'lse'
 const halDir = process.env.CH32_HAL_DIR ?? ''
-// ch58x-hal / ch5xx-hal 后端用各自 rev 常量（config.hal.rev 不适用）
-const ch58xHalDir = process.env.CH58X_HAL_DIR ?? path.resolve(root, '../reference/ch58x-hal')
 const ch5xxHalDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
 // ch5xx-hal 的 build.rs 读取 ../ch5xx-data/data（兄弟目录）；vendor 树需一并复制
 const ch5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(ch5xxHalDir), 'ch5xx-data')
@@ -41,7 +39,11 @@ if (!out) {
 const data = getDeviceData(chip)
 // M17：显式后端（verify-build.mjs 总会传；缺省按芯片数据，CH582 缺省 ch5xx-hal）
 const backend = argOf('--hal-backend', data.chip.halBackend ?? 'ch32-hal')
-const isCh58x = backend === 'ch58x-hal'
+// ch58x-hal 已随旧 SDK 退役：显式传入必须失败，不能静默换成其它后端。
+if (backend === 'ch58x-hal') {
+  console.error('ch58x-hal 后端已随旧 SDK 退役，请迁移到 ch5xx-hal（或芯片默认后端）')
+  process.exit(2)
+}
 const isCh5xx = backend === 'ch5xx-hal'
 
 // --ble：wchble + Trouble 生成路径（M19 19.4）；角色/时钟约束由生成期错误给出。
@@ -192,12 +194,7 @@ for (const f of result.files) {
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   let content = f.content
   // 非 vendor 模式（git 依赖）时可用本地 HAL 路径覆盖加速
-  if (isCh58x) {
-    // ch58x-hal：Cargo.toml 中的 ch58x-hal git 行 → 本地 path（缺省 ../reference/ch58x-hal）
-    if (f.path === 'Cargo.toml' && fs.existsSync(path.join(ch58xHalDir, 'Cargo.toml')) && content.includes('ch58x-hal = { git = ')) {
-      content = content.replace(/ch58x-hal = \{ git = "[^"]+", (?:rev = "[^"]+", )?/, `ch58x-hal = { path = "${ch58xHalDir}", `)
-    }
-  } else if (isCh5xx) {
+  if (isCh5xx) {
     // ch5xx-hal：git 行 → 本地 path（缺省 ../reference/ch5xx-hal）
     if (f.path === 'Cargo.toml' && fs.existsSync(path.join(ch5xxHalDir, 'Cargo.toml')) && content.includes('ch5xx-hal = { git = ')) {
       content = content.replace(/ch5xx-hal = \{ git = "[^"]+", (?:rev = "[^"]+", )?/, `ch5xx-hal = { path = "${ch5xxHalDir}", `)
@@ -269,7 +266,7 @@ if (process.argv.includes('--clock-matrix')) {
   if (adcCases.length) console.log(`[verify] ADC 采样时钟：${adcCases.length} 档`)
 }
 
-/** 解出 public/vendor/<zipName> 到 vendor/；ch58x 与 BLE ZIP 共用同一份路径校验。 */
+/** 解出 public/vendor/<zipName> 到 vendor/；BLE ZIP 与浏览器导出共用同一份路径校验。 */
 async function extractVendorZip(zipName: string, prefixes: string[], hint: string): Promise<void> {
   const zipPath = path.join(root, 'public/vendor', zipName)
   if (!fs.existsSync(zipPath)) {
@@ -292,15 +289,9 @@ async function extractVendorZip(zipName: string, prefixes: string[], hint: strin
   console.log(`[verify] vendor/${zipName.replace('.zip', '')}：${n} 个文件 ← public/vendor/${zipName}`)
 }
 
-// vendor 模式：把 HAL 源码放进 vendor/<hal>（ch58x 与浏览器导出共用同一份 BLE-free ZIP）
+// vendor 模式：把 HAL 源码放进 vendor/<hal>（ch5xx-hal 与浏览器导出一致）
 const cargoPath = path.join(out, 'Cargo.toml')
-if (isCh58x) {
-  const cargoText = fs.existsSync(cargoPath) ? fs.readFileSync(cargoPath, 'utf8') : ''
-  if (cargoText.includes('path = "vendor/ch58x-hal"')) {
-    // legacy 非 BLE HAL：只用 public/vendor/ch58x-hal.zip，不再复制含 BLE 的 reference。
-    await extractVendorZip('ch58x-hal.zip', ['ch58x-hal/'], 'vendor:hal58x')
-  }
-} else if (isCh5xx) {
+if (isCh5xx) {
   const cargoText = fs.existsSync(cargoPath) ? fs.readFileSync(cargoPath, 'utf8') : ''
   if (cargoText.includes('path = "vendor/ch5xx-hal"') && fs.existsSync(path.join(ch5xxHalDir, 'Cargo.toml'))) {
     fs.cpSync(ch5xxHalDir, path.join(out, 'vendor/ch5xx-hal'), {

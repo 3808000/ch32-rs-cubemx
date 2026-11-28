@@ -69,7 +69,7 @@ export function renderReadme(
 
 /**
  * HTML 单文件报告：复用 backend-agnostic 的 htmlReport.ts，再做后端名/rev 文本替换，
- * 避免报告把 ch5xx 工程写成 ch32-hal/ch58x-hal。
+ * 避免报告把 ch5xx 工程写成 ch32-hal。
  */
 export function renderCh5xxHtmlReport(
   config: ProjectConfig,
@@ -83,11 +83,7 @@ export function renderCh5xxHtmlReport(
   let content = report.content
     .split('vendor/ch32-hal')
     .join('vendor/ch5xx-hal')
-    .split('vendor/ch58x-hal')
-    .join('vendor/ch5xx-hal')
     .split('ch32-rs/ch32-hal')
-    .join('ch32-rs/ch5xx-hal')
-    .split('ch32-rs/ch58x-hal')
     .join('ch32-rs/ch5xx-hal')
   if (originalRev !== CH5XX_HAL_REV) {
     content = content.split(originalRev).join(CH5XX_HAL_REV)

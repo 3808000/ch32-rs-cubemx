@@ -59,9 +59,9 @@ export interface ProjectConfig {
   version: 1
   chip: string // 'CH32V003F4P6'
   /**
-   * 工程级 HAL 后端覆盖（M17，cube.json 往返）。缺省 = chip.halBackend；但对声明了
-   * chip.legacyHalBackend 的芯片，**缺省视为 legacy**（历史 cube.json 无该字段的兼容路径，
-   * 见 codegen resolveHalBackend）。新建工程由 store 显式写入 chip.halBackend。
+   * 工程级 HAL 后端（cube.json 往返，兼容外部合法 ch5xx/ch32 字段）。
+   * 缺省 = chip.halBackend（resolveHalBackend）；显式值原样保留，不做旧值兼容改写，
+   * 未知值（含已退役 ch58x-hal）由代码生成现有错误阻止。
    */
   halBackend?: string
   projectName: string

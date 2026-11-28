@@ -1,6 +1,6 @@
 # M19 CH582M BLE 外设正式接入契约
 
-更新于 2026-11-28。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。**WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档**（[archive/m18-ble-shim](../archive/m18-ble-shim/README.md)）：旧 `cube.json` 的 BLE 段仍可解析，`ble.backend: "shim"` 被忽略。CH582M 可选 `wchble` 后端已接通导出。
+更新于 2026-11-28。M19 从 CubeMX 的交付结果验收：用户在 **Peripherals → BLE** 启用和配置外设，保存工程，预览和导出 Rust，再在 CH582M 上运行生成的固件。新增 BLE 外设接入以 `wchble` Controller 与 Trouble Host 为实现路径，使用现有生成流程和配置模型。CH582M BLE 只走 `wchble` + Trouble Host，导出物不含 WCH 预编译二进制，`wchble` 后端已接通导出。
 
 ## 1. 当前基线与剩余距离
 
@@ -16,10 +16,10 @@
 
 ## 2. 交付范围与兼容契约
 
-- **首版外设入口**覆盖 CH582M，复用已有配置字段，新增生成路径接入 `wchble`。外设列表、工作区、Project Settings 与代码预览读取同一份 `features.ble`、`BleConfig`。旧工程导入和导出的字段含义、旧 `halBackend` 缺省回落规则一并保留。启用和停用 BLE 要刷新工程状态、冲突和代码预览。
+- **首版外设入口**覆盖 CH582M，复用已有配置字段，新增生成路径接入 `wchble`。外设列表、工作区、Project Settings 与代码预览读取同一份 `features.ble`、`BleConfig`。启用和停用 BLE 要刷新工程状态、冲突和代码预览。
 - **器件能力来自数据**。BLE 作为无 AF 分配的片上外设，CH582M 数据描述实例、可用后端及资源。`ANT`、32 MHz HSE 和 LSE 晶振按固定用途处理。BLEL、BLEB、LLE TMR 和 DMA scratch 按所选后端实际占用报告，避免用户重复配置或禁用必需资源。构建判据覆盖 32K 源、时钟冲突、MAC 地址类型、UTF-8 广播长度和 UUID 约束。
 - **无 blob 首版**为 CH582M、系统时钟 80 MHz、外部 32.768 kHz、LE 1M legacy、单连接 Peripheral、生成的 GATT 示例服务。用 `ch5xx-hal` 初始化板级资源，`wchble` 负责 RF／LL／软 HCI，Trouble Host 负责 GAP／L2CAP／ATT／GATT／SMP。`backends` 数据只声明 `wchble`（`exportable:true`）；Broadcaster、Observer 仍保留在配置模型与校验中，待 wchble 覆盖后再开放导出。
-- **生成接口和版本**。复用现有 BLE 参数计划和生成流程，为 `wchble` 路径生成运行时与服务适配。首次导出包含启动接线。重复导出更新 `src/generated/**`，保留用户的 `src/main.rs`；从旧 shim 切换需要改动用户入口时，生成报告给出迁移接线并让用户显式应用。`BleConfig` 如新增后端选择字段，缺省解析为当前行为，已有工程显式迁移。
+- **生成接口和版本**。复用现有 BLE 参数计划和生成流程，为 `wchble` 路径生成运行时与服务适配。首次导出包含启动接线。重复导出更新 `src/generated/**`，保留用户的 `src/main.rs`。`BleConfig` 如新增后端选择字段，缺省解析为当前行为。
 - **依赖可复现**。锁定经实测的 `wchble`、Trouble、HAL 与 metapac 修订。产品导出在干净路径按同一依赖清单构建。预览可以固定到 PR 或 fork 的已验证提交，正式默认发布使用已合入上游的修订或项目明确维护的固定版本。现有兼容路径继续单独验证；无 blob ELF 以依赖图、链接映射和符号检查证明其依赖边界。
 
 ## 3. 执行顺序与退出门禁

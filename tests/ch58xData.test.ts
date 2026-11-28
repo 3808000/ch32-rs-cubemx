@@ -1,5 +1,5 @@
 // CH582M 数据层（M11）：时钟 6 预设 / PLL div 合法范围 / PB17 halUnsupported / ADC 14 通道。
-// 期望值硬编码自 docs/CH58X_BACKEND_CONTRACT.md §1 D3 与 §3（逐字核对 reference/ch58x-hal @ 611954e）。
+// 数据层为 CH582M 真实硬件定义；时钟生成只走 ch5xx-hal（ch58x-hal 后端已随旧 SDK 退役）。
 import { describe, it, expect } from 'vitest'
 import { getDeviceData } from '@/model/device'
 import { computeClock, mergeClockConfig } from '@/model/clock'
@@ -55,16 +55,18 @@ describe('CH582M 时钟预设（480MHz VCO ÷ div）', () => {
     }
   })
 
-  it('presetConstMap 6 项且映射到 sysctl::Config 方法', () => {
-    expect(clock.codegen.presetConstMap).toEqual({
-      '60MHZ_PLL': 'config.clock.use_pll_60mhz()',
-      '80MHZ_PLL': 'config.clock.use_pll_80mhz()',
-      '48MHZ_PLL': 'config.clock.use_pll_48mhz()',
-      '32MHZ_PLL': 'config.clock.use_pll_32mhz()',
-      '24MHZ_PLL': 'config.clock.use_pll_24mhz()',
-      '20MHZ_PLL': 'config.clock.use_pll_20mhz()',
+  it('ch5xx-hal 预设映射 5 项（20MHz 走显式 Config），无 ch58x-hal 分支', () => {
+    const backend = clock.codegen.backends?.['ch5xx-hal']
+    expect(backend?.presetConstMap).toEqual({
+      '60MHZ_PLL': 'hal::rcc::Config::PLL_60MHZ',
+      '80MHZ_PLL': 'hal::rcc::Config::PLL_80MHZ',
+      '48MHZ_PLL': 'hal::rcc::Config::PLL_48MHZ',
+      '32MHZ_PLL': 'hal::rcc::Config::PLL_32MHZ',
+      '24MHZ_PLL': 'hal::rcc::Config::PLL_24MHZ',
     })
-    expect(Object.keys(clock.codegen.presetConstMap)).toHaveLength(6)
+    expect(backend?.pllDivRange).toEqual([6, 32])
+    expect(clock.codegen.presetConstMap).toEqual({})
+    expect(clock.codegen.backends?.['ch58x-hal']).toBeUndefined()
   })
 
   it('PLL div 选项为 2..31（5 位寄存器，32 截断为 0），默认 8', () => {
@@ -76,15 +78,12 @@ describe('CH582M 时钟预设（480MHz VCO ÷ div）', () => {
 })
 
 describe('CH582M 引脚标记', () => {
-  it('PB17 带 halUnsupported 原因文本', () => {
+  it('退役 ch58x-hal 后无引脚 halUnsupported（PB17 由 ch5xx-hal 支持）', () => {
     const pb17 = data.chip.pins.find((p) => p.name === 'PB17')!
-    expect(pb17.halUnsupported).toBeTruthy()
-    expect(pb17.halUnsupported).toContain('ch58x-hal 未实现 PB17 的 Pin trait')
-  })
-
-  it('仅 PB17 标记 halUnsupported，其它引脚不受影响', () => {
-    const marked = data.chip.pins.filter((p) => p.halUnsupported)
-    expect(marked.map((p) => p.name)).toEqual(['PB17'])
+    expect(pb17.type).toBe('IO')
+    expect(pb17.aliases).toContain('PB17')
+    expect(pb17.halUnsupported).toBeUndefined()
+    expect(data.chip.pins.filter((p) => p.halUnsupported)).toEqual([])
   })
 })
 

@@ -1,5 +1,7 @@
 # ch32-rs-CubeMX 功能完善路线图（对标 STM32CubeMX2）
 
+> **退役标注（2026-11-28）**：ch58x-hal SDK 已全面退役（含 legacy opt-in 与 BLE shim），本文相关里程碑记录为历史证据，现行口径见仓库 [README.md](../README.md)。
+
 > **总体进度（2026-11-19）：M1–M18 十八个里程碑核心项完成（M17 ch5xx BLE 实机复验通过 ×2；M18 EVT 对照矩阵 22 bin 编译绿、实机待板级电源循环）；v0.1.0 已正式发布（MIT 许可 + 三平台 Actions 自动构建）。** 测试 380→1621（63 文件；M17 新增 ch5xxCodegen 59 / ch5xxBleCodegen 32 + 分流/导出/往返用例），66 个子智能体分域并行 + 主控基座/接线/集成/实机取证/UI 对照修正/编译与射频阻塞攻坚。每个里程碑均通过 vue-tsc / eslint / validate:device / vite build / verify:build / 浏览器验收；M14 芯片扩至 **7 颗**（V003/V103/V203/V307/X035/H417/CH582M，verify blocking 6/6 + embassy 6/6 + BLE 1/1），BLE 实机连接建立打通（根因 #5：32K 域错配）；宿主 AX210 GATT 卡点 btmon 实证闭环（2M PHY 切换后首包 PB 损坏→强制 1M PHY 修复 + systemd 持久化）+ notify 周期实机裁决修复（hclk/8≈1s，20 包/20s 复验）。**M17 将 CH582M 默认后端迁移到 ch5xx-hal（875651b6）并把 legacy BLE 层移植为 `ch5xx-ble` shim：ch5xx blocking/embassy/BLE + legacy blocking/BLE 五档 cargo 全绿；ch5xx 档强制 vendor（内嵌 ch5xx-data）、默认 nightly+build-std，legacy ch58x-hal 保留 opt-in；实机 BLE 复验通过 ×2（连接/GATT 读写/notify 20 包 20s，2026-11-19）。** 剩余为低优先 P2 与上游缺陷项（见各里程碑「暂缓」标注）。
 
 > 依据：[ANALYSIS-MX2-GAP.md](ANALYSIS-MX2-GAP.md)（视图与交互，CDP 实机分析） + [ANALYSIS-MX2-CODEGEN-GAP.md](ANALYSIS-MX2-CODEGEN-GAP.md)（生成器与工程生态，.ioc2/bundle 一手分析）。
@@ -377,7 +379,7 @@
 ## M19（v0.19）CH582M BLE 外设正式接入（2026-11-24）
 
 > **产品目标**。在 CubeMX 的 Peripherals 中启用和配置 BLE，保存、预览、导出并把生成固件烧到 CH582M。首版新增外设和导出接入 `wchble` 与 Trouble Host，使用无 WCH BLE blob 的 CH582M 路径。完整范围、工作量和门禁见 [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md)。
-> **当前基线**。CubeMX 可从 Peripherals → Wireless/BLE 配置并导出 CH582M 的 `wchble` Peripheral 工程。首版配置采用 80 MHz 系统时钟和外部 32.768 kHz 晶振。WCH blob shim 与 CH58x BLE 生成路径已归档。[wchble 射频 PR #34](https://github.com/ch32-rs/wchble/pull/34) · [M18 shim 归档](../archive/m18-ble-shim/README.md) · [自研 A–D 历史基线](m19-native-ble-baseline.md)
+> **当前基线**。CubeMX 可从 Peripherals → Wireless/BLE 配置并导出 CH582M 的 `wchble` Peripheral 工程，BLE 只走 `wchble` + Trouble Host（无 WCH 预编译 blob）。首版配置采用 80 MHz 系统时钟和外部 32.768 kHz 晶振。[wchble 射频 PR #34](https://github.com/ch32-rs/wchble/pull/34) · [M19 正式接入契约](M19_NATIVE_BLE_CONTRACT.md) · [自研 A–D 历史基线](m19-native-ble-baseline.md)
 
 | # | 交付 | 验收 |
 |---|---|---|

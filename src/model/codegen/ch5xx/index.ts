@@ -1,8 +1,8 @@
-// ch5xx-hal 后端入口（M17）：CH58x 系（CH582M 默认）独立代码生成管线，镜像 ch58x 结构。
+// ch5xx-hal 后端入口（M17）：CH58x 系（CH582M 默认）独立代码生成管线。
 // 契约见 docs/CH5XX_BACKEND_CONTRACT.md（D1/D2/D4/D5/D6）；HAL 签名核对 reference/ch5xx-hal @ 875651b6
 // （rcc.rs / gpio.rs / uart.rs / spi.rs / i2c.rs / adc.rs / time.rs / embassy/mod.rs）。
 //
-// 与 legacy ch58x 管线的差异（有意为之）：
+// 管线要点（有意为之）：
 // - 骨架含 build.rs（-Tlink.x）与 .cargo [unstable] build-std=["core"]；三档 Cargo feature 矩阵；
 // - 外设 API 换成 ch5xx-hal（Peri 句柄、UART rx/tx 顺序、SPI 全双工、I2C 无上拉、ADC 通道=GPIO 单例）；
 // - BLE 使用 wchble 和 Trouble 的协作式轮询入口；

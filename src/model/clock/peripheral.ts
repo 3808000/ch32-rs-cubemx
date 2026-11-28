@@ -3,10 +3,10 @@
 // - ch32-hal spi.rs:833-853 calculate_baud_rate（2 的幂 BRG，None → DIV_256）
 // - ch32-hal usart/mod.rs:1093-1100 baudrate_divisor（4.16 定点 BRR，舍入）
 // - ch32-hal i2c.rs:257-280 timing()（standard ÷2、fast Duty2 ÷3、Duty16 ÷25，向上取整）
-// - ch58x-hal spi.rs:169-177（fdiv=sysclk/freq 整除 clamp 2..255）
-// - ch58x-hal uart.rs:360-371（DIV=1、DL=round(Fsys/(8*baud))，actual=Fsys/(8*DL)）
-// - ch58x-hal i2c.rs:128-155（同 I2C factor，向下取整，最小 4/1）
-// - ch58x-hal adc.rs:8-15 SamplingClock 枚举（CK32M ÷4/6/8/10）
+// - ch5xx-hal spi.rs timing()（fdiv=sysclk/freq 整除 clamp 2..255）
+// - ch5xx-hal uart.rs configure()（DIV=1、DL=round(Fsys/(8*baud))，误差 >2% 拒绝）
+// - ch5xx-hal i2c.rs timing()（同 I2C factor，向下取整，最小 4/1）
+// - ch5xx-hal adc.rs SamplingClock 枚举（CK32M ÷4/6/8/10）
 import type {
   ClockConfig,
   ClockData,
@@ -23,17 +23,14 @@ import type {
 /** 外设类别（peripherals.json 的四个实例数组）。 */
 const INSTANCE_KEYS = ['usart', 'spi', 'i2c', 'adc'] as const
 
-/** ch58x/ch5xx 时钟模型特征：SPI 线性 BRG 或 ADC 枚举旋钮（禁止按芯片名分流）。 */
-function isCh58xClockModel(pc: PeripheralClocksData): boolean {
+/** CH58x 系数据特征：SPI 线性 BRG 或 ADC 枚举旋钮（这些数据现由 ch5xx-hal 使用，禁止按芯片名分流）。 */
+function isCh58xFamilyData(pc: PeripheralClocksData): boolean {
   return !!(pc.spi?.brg.linear || pc.adc?.knob)
 }
 
-/** 外设时钟语义分档（M17）：同一份 CH582 数据被 ch5xx-hal 与 legacy ch58x-hal 共用。 */
-export type PeripheralClockBackend = 'ch58x-hal' | 'ch5xx-hal'
-
-/** 后端 → 计算模型；缺省 ch58x（保持 M15 既有行为与旧调用）。 */
-function clockModelOf(backend?: string): 'ch58x' | 'ch5xx' {
-  return backend === 'ch5xx-hal' ? 'ch5xx' : 'ch58x'
+/** 是否走 ch5xx-hal 的严格导出模型（旧 ch58x-hal 后端已随 SDK 退役）。 */
+function isCh5xxBackend(backend?: string): boolean {
+  return backend === 'ch5xx-hal'
 }
 
 /** 总线频率（MHz）。CK32M 为 CH58x 固定 32MHz 域（fixedInMhz 优先）。 */
@@ -80,7 +77,7 @@ function wholeHz(mhz: number): number {
   return Math.floor(mhz * 1e6 + 1e-7)
 }
 
-/** SPI 实际分频（ch32：最小 2 的幂使 bus/div ≤ requested；ch58x：线性整除 clamp 2..255）。 */
+/** SPI 实际分频（ch32：最小 2 的幂使 bus/div ≤ requested；CH58x 系数据：线性整除 clamp 2..255）。 */
 function spiDivider(
   busHz: number,
   requestedHz: number,
@@ -133,40 +130,6 @@ function usartCh32(clockHz: number, baud: number): RateResult {
   }
 }
 
-/** ch58x UART：DIV=1、DL=round(Fsys/(8*baud))，actual=Fsys/(8*DIV*DL)。 */
-function usartCh58x(clockHz: number, baud: number): RateResult {
-  if (!(baud > 0)) {
-    return { actualMhz: null, dividerLabel: null, issue: { level: 'error', message: '波特率必须大于 0' } }
-  }
-  let div = 1
-  let dl: number
-  if (clockHz === 60_000_000 && baud === 115200) {
-    // HAL 特例（uart.rs:361-362）
-    div = 13
-    dl = 5
-  } else if (clockHz === 60_000_000 && baud === 8600) {
-    div = 8
-    dl = 109
-  } else {
-    // HAL：x = 10*Fsys/8/baud（整数除法）；x = ((x+5)/10) & 0xffff
-    const x = Math.floor(Math.floor((10 * clockHz) / 8) / baud)
-    dl = Math.floor((x + 5) / 10) & 0xffff
-  }
-  if (dl <= 0) {
-    return {
-      actualMhz: null,
-      dividerLabel: `DIV ${div} DL ${dl}`,
-      issue: { level: 'error', message: `波特率 ${baud} 过高：DL=${dl} 无法分频` },
-    }
-  }
-  const actualHz = (clockHz * 2) / (div * 16 * dl)
-  return {
-    actualMhz: actualHz / 1e6,
-    dividerLabel: `DIV ${div} DL ${dl}`,
-    errorPct: ((actualHz - baud) / baud) * 100,
-  }
-}
-
 /**
  * ch5xx UART（src/uart.rs:1154-1176）：DIV=1、DL=round(Fsys/(8*baud))，actual=Fsys/(8*DL)；
  * HAL 对 DL==0、DL>65535 与误差 >2% 直接返回 ConfigError（不是警告）。
@@ -211,14 +174,14 @@ function usartCh5xx(clockHz: number, baud: number): RateResult {
   }
 }
 
-/** I2C 实际 SCL（ch32 timing() 向上取整；ch58x/ch5xx 向下取整；standard ÷2 / Duty2 ÷3 / Duty16 ÷25）。 */
-function i2cTiming(busHz: number, freqHz: number, duty: string, ch58x: boolean): RateResult {
+/** I2C 实际 SCL（ch32 timing() 向上取整；ch5xx 向下取整；standard ÷2 / Duty2 ÷3 / Duty16 ÷25）。 */
+function i2cTiming(busHz: number, freqHz: number, duty: string, ch58xFamily: boolean): RateResult {
   if (!(freqHz > 0)) {
     return { actualMhz: null, dividerLabel: null, issue: { level: 'error', message: 'SCL 请求必须大于 0（HAL timing() assert）' } }
   }
   const fast = freqHz > 100_000
   const factor = !fast ? 2 : duty === 'Duty16_9' ? 25 : 3
-  const raw = ch58x ? Math.floor(busHz / (freqHz * factor)) : Math.ceil(busHz / (freqHz * factor))
+  const raw = ch58xFamily ? Math.floor(busHz / (freqHz * factor)) : Math.ceil(busHz / (freqHz * factor))
   const divider = Math.max(raw, fast ? 1 : 4)
   if (divider > 0xfff) {
     return {
@@ -243,8 +206,10 @@ export function computePeripheralClocks(
   const pc = spec.peripheralClocks
   const out: PeripheralClockFreq[] = []
   if (!pc) return out
-  const ch58x = isCh58xClockModel(pc)
-  const model = clockModelOf(backend)
+  const ch58xFamily = isCh58xFamilyData(pc)
+  // 显式后端优先；无 backend 时按数据特征识别 ch5xx（CH58x 系数据只由 ch5xx-hal 生成，
+  // 不存在旧 ch58x-hal 运行路径）；CH32 数据特征不匹配，仍走 ch32 算法。
+  const ch5xx = backend ? isCh5xxBackend(backend) : ch58xFamily
   const state = periState ?? {}
 
   const push = (node: PeripheralClockFreq): void => {
@@ -263,12 +228,7 @@ export function computePeripheralClocks(
       const issues: ClockIssue[] = []
       let result: RateResult = { actualMhz: null, dividerLabel: null }
       if (requested !== null) {
-        result =
-          model === 'ch5xx'
-            ? usartCh5xx(wholeHz(inMhz), requested)
-            : ch58x
-              ? usartCh58x(inMhz * 1e6, requested)
-              : usartCh32(inMhz * 1e6, requested)
+        result = ch5xx ? usartCh5xx(wholeHz(inMhz), requested) : usartCh32(inMhz * 1e6, requested)
       }
       if (result.issue && enabled(inst.id)) {
         issues.push({ node: `P-${inst.id}`, level: result.issue.level, message: result.issue.message })
@@ -308,7 +268,7 @@ export function computePeripheralClocks(
         const busHz = wholeHz(inMhz)
         const rawDiv = requested > 0 ? Math.floor(busHz / requested) : 0
         const { div, linear } = spiDivider(busHz, requested, spi.brg)
-        if (model === 'ch5xx' && (!Number.isSafeInteger(requested) || requested <= 0 || requested > Math.floor(busHz / 2) || rawDiv > 255)) {
+        if (ch5xx && (!Number.isSafeInteger(requested) || requested <= 0 || requested > Math.floor(busHz / 2) || rawDiv > 255)) {
           if (enabled(inst.id)) {
             const reason = !Number.isSafeInteger(requested) || requested <= 0
               ? 'SPI 频率必须为正整数'
@@ -324,7 +284,7 @@ export function computePeripheralClocks(
         } else {
           actualMhz = busHz / div / 1e6
           dividerLabel = linear ? `÷${div} (线性 BRG)` : `÷${div} (BRG)`
-          if (model !== 'ch5xx' && enabled(inst.id)) {
+          if (!ch5xx && enabled(inst.id)) {
             if (requested > busHz / 2) {
               issues.push({
                 node: `P-${inst.id}`,
@@ -372,7 +332,7 @@ export function computePeripheralClocks(
       let dividerLabel: string | null = null
       if (requested !== null) {
         const mhz = Math.floor(inMhz)
-        if (model === 'ch5xx' && (mhz < 2 || mhz > 36)) {
+        if (ch5xx && (mhz < 2 || mhz > 36)) {
           if (enabled(inst.id)) {
             issues.push({
               node: `P-${inst.id}`,
@@ -389,8 +349,8 @@ export function computePeripheralClocks(
             })
           }
         } else {
-          // 舍入语义由数据模型决定（ch58x/ch5xx 数据同源：floor；ch32：ceil），与后端分档无关
-          const r = i2cTiming(wholeHz(inMhz), requested, duty, ch58x)
+          // 舍入语义由数据模型决定（CH58x 系数据：floor；ch32：ceil），与后端分档无关
+          const r = i2cTiming(wholeHz(inMhz), requested, duty, ch58xFamily)
           actualMhz = r.actualMhz
           dividerLabel = r.dividerLabel
           if (r.issue && enabled(inst.id)) issues.push({ node: `P-${inst.id}`, ...r.issue })

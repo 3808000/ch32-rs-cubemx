@@ -1,7 +1,7 @@
 // ch5xx 生成上下文派生：引脚归类、外设 usage、生成期错误、时钟决策与字段命名。
 // 契约：docs/CH5XX_BACKEND_CONTRACT.md D1/D2/D4/D5/D6；只做纯计算，不渲染模板、不写文件。
 //
-// 与 legacy ch58x/derive.ts 的关键差异（全部来自 reference/ch5xx-hal @ 875651b6）：
+// ch5xx-hal 关键 API 事实（全部来自 reference/ch5xx-hal @ 875651b6）：
 // - 时钟 API 是 `hal::rcc::Config`（预设为 `Config::PLL_60MHZ` 关联常量，**不存在** `rcc::presets::*` 模块）；
 //   PLL 分频 6..=32（480MHz ÷ div），Fsys 15..80MHz；CH582 无 20MHz 预设 → 显式 Sys::Pll(24)。
 // - UART：DL=round(Fsys/(8*baud))，HAL 拒绝 DL==0/>65535 与 >2% 误差 → 生成期 error。
@@ -92,7 +92,7 @@ export function gpioCount(config: ProjectConfig, data: DeviceData): number {
   return gpioPins(config, data).length
 }
 
-/** GPIO 字段名：标签优先，其次引脚名；统一加工程前缀并 snake_case（与 ch32/ch58x pins 一致）。 */
+/** GPIO 字段名：标签优先，其次引脚名；统一加工程前缀并 snake_case（与 ch32 pins 一致）。 */
 export function fieldIdent(config: ProjectConfig, a: PinAssignment): string {
   return identWithPrefix(config, a.label ? labelToIdent(a.label) : pinIdent(a.pin))
 }

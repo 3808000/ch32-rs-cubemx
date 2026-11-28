@@ -1,5 +1,7 @@
 # M17-S1 BLE shim (`ch5xx-ble`) 实测笔记
 
+> **退役标注（2026-11-28）**：ch5xx-ble shim 已归档、ch58x-hal SDK 已全面退役，本文为历史实测证据，现行口径见仓库 [README.md](../README.md)。
+
 > 契约：`docs/CH5XX_BACKEND_CONTRACT.md` D2/D3。来源：`ch58x-hal` @611954e（MIT/Apache-2.0, (c) 2023 Andelf）+ WCH blob；目标：`ch5xx-hal` @875651b693ef437e045d023171adaf052a07525c / `ch5xx-metapac` @680e2e12。
 > 日期：2026-11-19。结论：**shim 编译并链接通过**，stable 与 nightly 均成功；证明工程见 `/tmp/m17-shim-proof/`。
 

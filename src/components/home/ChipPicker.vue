@@ -4,8 +4,8 @@
 // 随组件导出，供 tests/chipPicker.test.ts 直接验证；数据全部来自已注册芯片的 chip.json，不引入任何外部数据。
 import type { ChipData } from '@/model/types'
 
-/** 生成器当前支持的 HAL 后端（M11 ch58x-hal、M17 ch5xx-hal）；其余后端诚实标注但不禁止选择。 */
-export const SUPPORTED_HAL_BACKENDS: readonly string[] = ['ch32-hal', 'ch58x-hal', 'ch5xx-hal']
+/** 生成器当前支持的 HAL 后端（ch32-hal / ch5xx-hal）；ch58x-hal 可选后端已移除。其余后端诚实标注但不禁止选择。 */
+export const SUPPORTED_HAL_BACKENDS: readonly string[] = ['ch32-hal', 'ch5xx-hal']
 
 /** halBackend 缺省时的后端（与 ChipData 注释一致）。 */
 const DEFAULT_HAL_BACKEND = 'ch32-hal'
@@ -71,8 +71,6 @@ export function buildChipRows(devices: readonly ChipData[]): ChipRow[] {
   return devices
     .map((d) => {
       const halBackend = d.halBackend ?? DEFAULT_HAL_BACKEND
-      // M17：工具链以默认后端的 nightlyByBackend 为准（CH582 默认 ch5xx → nightly）
-      const nightly = d.nightlyByBackend?.[halBackend] ?? d.nightly
       return {
         chip: d.chip,
         package: d.package,
@@ -81,7 +79,7 @@ export function buildChipRows(devices: readonly ChipData[]): ChipRow[] {
         sram: d.sram,
         core: d.core,
         target: d.target,
-        toolchain: nightly ? ('nightly' as const) : ('stable' as const),
+        toolchain: d.nightly ? ('nightly' as const) : ('stable' as const),
         halBackend,
         supported: chipGenerationSupported(d),
       }

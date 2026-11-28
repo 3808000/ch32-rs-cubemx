@@ -1,7 +1,7 @@
-// M17-S3：ch5xx-hal 后端代码生成测试（CH582M 默认后端，镜像 ch58x 套件结构）。
+// M17-S3：ch5xx-hal 后端代码生成测试（CH582M 默认后端）。
 // 契约：docs/CH5XX_BACKEND_CONTRACT.md D1/D2/D4/D5/D6；S1 实测：docs/m17-shim-notes.md。
 // HAL 签名基准 reference/ch5xx-hal @ 875651b6（rcc.rs / gpio.rs / uart.rs / spi.rs / i2c.rs / adc.rs）。
-// 覆盖：三分流 + 历史 cube.json legacy（含 store 缺省）、骨架（build.rs/.cargo/rust-toolchain）、
+// 覆盖：后端分流（含芯片缺省解析）、骨架（build.rs/.cargo/rust-toolchain）、
 //       blocking/embassy/BLE 三档 feature 矩阵、git 模式守卫、时钟（5 预设 / 20MHz 显式 / 非法 div）、
 //       GPIO/UART/SPI/I2C/ADC 逐字、D5 五类生成期错误、cube.json 往返、fileGroup。
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -94,15 +94,12 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
-describe('后端分流与历史工程（D1）', () => {
-  it('resolveHalBackend：显式值优先；缺 halBackend 且 chip 有 legacyHalBackend → legacy', () => {
+describe('后端分流（D1）', () => {
+  it('resolveHalBackend：显式值优先；无显式 halBackend 按芯片缺省 ch5xx-hal', () => {
     expect(resolveHalBackend(baseConfig(), data)).toBe('ch5xx-hal')
-    expect(resolveHalBackend(baseConfig({ halBackend: 'ch58x-hal' }), data)).toBe('ch58x-hal')
-    // 历史 cube.json（无 halBackend 字段）→ 必须走 legacy，保护旧 main.rs
-    expect(resolveHalBackend(baseConfig({ halBackend: undefined }), data)).toBe('ch58x-hal')
-    // 新建工程不存在 legacy 声明时 → 回落到 chip.halBackend（ch5xx-hal）
-    const noLegacy: DeviceData = { ...data, chip: { ...data.chip, legacyHalBackend: undefined } }
-    expect(resolveHalBackend(baseConfig({ halBackend: undefined }), noLegacy)).toBe('ch5xx-hal')
+    expect(resolveHalBackend(baseConfig({ halBackend: 'ch5xx-hal' }), data)).toBe('ch5xx-hal')
+    // 无 halBackend 字段 → 芯片缺省后端（正常缺省解析）
+    expect(resolveHalBackend(baseConfig({ halBackend: undefined }), data)).toBe('ch5xx-hal')
   })
 
   it('chip.halBackend=ch5xx-hal 默认走 ch5xx 管线（生成 build.rs 与 ch5xx 依赖）', () => {
@@ -113,21 +110,13 @@ describe('后端分流与历史工程（D1）', () => {
     expect(contentOf(r, 'src/generated/mod.rs')).toContain('use ch5xx_hal as hal;')
   })
 
-  it('config.halBackend=ch58x-hal 走 legacy 管线（无 build.rs/.cargo build-std）', () => {
-    const r = gen(baseConfig({ halBackend: 'ch58x-hal' }))
-    expect(r.errors).toEqual([])
-    expect(r.files.some((f) => f.path === 'build.rs')).toBe(false)
-    expect(contentOf(r, 'Cargo.toml')).toContain('ch58x-hal = { path = "vendor/ch58x-hal"')
-    expect(contentOf(r, 'Cargo.toml')).not.toContain('ch5xx')
-    expect(contentOf(r, '.cargo/config.toml')).not.toContain('build-std')
-  })
-
-  it('历史 cube.json 缺 halBackend → generateProject 实际走 legacy（不是 ch5xx）', () => {
+  it('config 缺 halBackend → 按芯片缺省走 ch5xx（正常缺省，非旧工程兼容）', () => {
     const r = gen(baseConfig({ halBackend: undefined }))
     expect(r.errors).toEqual([])
-    expect(r.files.some((f) => f.path === 'build.rs')).toBe(false)
-    expect(contentOf(r, 'Cargo.toml')).toContain('ch58x-hal')
-    expect(fileMap(r)['Cargo.toml']).not.toContain('ch5xx-hal')
+    expect(r.files.map((f) => f.path)).toContain('build.rs')
+    expect(contentOf(r, 'Cargo.toml')).toContain('ch5xx-hal')
+    // 无显式后端时 cube.json 省略 halBackend 字段，不强行补写
+    expect('halBackend' in JSON.parse(contentOf(r, 'cube.json'))).toBe(false)
   })
 
   it('新建 CH582M 工程（store.switchDevice）缺省解析为 ch5xx-hal', () => {
@@ -137,20 +126,20 @@ describe('后端分流与历史工程（D1）', () => {
     expect(store.config.halBackend).toBe('ch5xx-hal')
   })
 
-  it('store 导入历史 cube.json（缺 halBackend）→ effectiveHalBackend 回 legacy', () => {
+  it('store config 缺 halBackend → effectiveHalBackend 为芯片缺省 ch5xx-hal', () => {
     const store = useProjectStore()
     store.switchDevice('CH582M')
     store.loadConfig({
       version: 1,
       chip: 'CH582M',
-      projectName: 'old-ch582',
+      projectName: 'ch582-no-backend',
       pins: [],
       naming: { prefix: '' },
       features: { embassy: false, debugPrint: false },
       hal: { rev: 'x' },
     })
     expect(store.config.halBackend).toBeUndefined()
-    expect(store.effectiveHalBackend).toBe('ch58x-hal')
+    expect(store.effectiveHalBackend).toBe('ch5xx-hal')
   })
 
   it('generateCh5xxProject 可直接调用（不走 generateProject）', () => {
@@ -161,7 +150,7 @@ describe('后端分流与历史工程（D1）', () => {
 })
 
 describe('骨架（D2）', () => {
-  it('基础文件清单含 build.rs（ch58x 没有）与 nightly 工具链文件', () => {
+  it('基础文件清单含 build.rs 与 nightly 工具链文件', () => {
     const r = gen(baseConfig())
     expect(r.files.map((f) => f.path)).toEqual([
       'Cargo.toml',
@@ -195,13 +184,22 @@ describe('骨架（D2）', () => {
     expect(c).not.toContain('runner')
   })
 
-  it('rust-toolchain.toml：nightly + rust-src（chip.nightlyByBackend["ch5xx-hal"]=true）', () => {
-    expect(data.chip.nightlyByBackend?.['ch5xx-hal']).toBe(true)
-    expect(data.chip.nightlyByBackend?.['ch58x-hal']).toBe(false)
+  it('rust-toolchain.toml：nightly + rust-src（chip.nightly=true）', () => {
+    expect(data.chip.nightly).toBe(true)
     const c = contentOf(gen(baseConfig()), 'rust-toolchain.toml')
     expect(c).toContain('channel = "nightly"')
     expect(c).toContain('components = ["rust-src"]')
     expect(c).toContain('targets = ["riscv32imc-unknown-none-elf"]')
+  })
+
+  it('ideConfig=vscode：MRS OpenOCD 调试链关键文件保留（settings/tasks/launch 三件套）', () => {
+    const r = gen(baseConfig(), { ideConfig: 'vscode' })
+    expect(r.errors).toEqual([])
+    const paths = r.files.map((f) => f.path)
+    expect(paths).toContain('.vscode/settings.json')
+    expect(paths).toContain('.vscode/tasks.json')
+    expect(paths).toContain('.vscode/launch.json')
+    expect(contentOf(r, '.vscode/tasks.json')).toContain('gdbserver (MRS OpenOCD)')
   })
 
   it('blocking 档 HAL features = ["ch582", "rt", "memory-x"]，无 embassy/BLE 依赖', () => {

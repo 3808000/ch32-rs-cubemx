@@ -1,4 +1,4 @@
-// .vscode/settings.json（ch58x：rust-analyzer 目标；M12 起另有 launch.json，见下方 MRS OpenOCD 常量）
+// .vscode/settings.json（ch5xx：rust-analyzer 目标；M12 起另有 launch.json，见下方 MRS OpenOCD 常量）
 export const CH58X_VSCODE_SETTINGS_TPL = `{
   "rust-analyzer.cargo.target": "<%- target %>",
   "rust-analyzer.check.allTargets": false

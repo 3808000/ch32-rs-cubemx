@@ -1,5 +1,7 @@
 # M12 CH58x BLE 协议栈生成 + 调试链契约
 
+> **退役标注（2026-11-28）**：ch58x-hal SDK 与其 BLE 路径已全面退役（归档 archive/m18-ble-shim），本文为历史契约证据，现行口径见仓库 [README.md](../README.md)。
+
 > 真相源：`reference/ch58x-hal` @ `611954e`（src/ble/* 2909 行 + 5 个 BLE 示例逐字核实，2026-11-18 调研报告）。
 > M11 基础契约见 CH58X_BACKEND_CONTRACT.md（D1–D16 继续有效：imc target / generic-queue / edition 2021 / qingke-rt 0.5 等）。
 > 类型挂载点已预建：`ProjectConfig.features.ble?`、`ProjectConfig.ble?: BleConfig`、`DEFAULT_BLE_CONFIG`、

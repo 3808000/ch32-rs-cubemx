@@ -99,9 +99,8 @@ function intInRange(value: unknown, min: number, max: number, fallback: number):
  * 宽松解析 cube.json 的 ble 节（M12，契约 D1）。
  * - 结构性非法（role/macSource 不在枚举内）→ 丢弃整个 ble，保留其余配置；
  * - 单字段缺失/越界 → 回退 DEFAULT_BLE_CONFIG 对应值（不拒绝导入）；
- * - mac 仅在字符串时保留（格式合法性与 custom 约束由 BLE_MAC_INVALID 冲突规则负责）；
- * - M19.5：弃用的 ble.backend（显式 wchble/shim/自研等任意值）一律忽略，
- *   其余 BLE 参数与启用位保持，重新保存不输出 backend（唯一栈 wchble + Trouble）。
+ * - mac 仅在字符串时保留（格式合法性与 custom 约束由 BLE_MAC_INVALID 冲突规则负责）。
+ * 只解析已声明字段（逐字段构造），未声明字段自然不进入配置。
  */
 export function parseBleConfig(raw: unknown): BleConfig | undefined {
   if (!isRecord(raw)) return undefined

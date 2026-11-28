@@ -1,9 +1,9 @@
 // BLE 配置的 cube.json 往返与 store 挂载测试（M12，契约 D1；M19.5 唯一栈 wchble + Trouble）：
 // 覆盖合法往返、features.ble 保留、宽松丢弃非法结构、缺省补全、数值边界、
-// 弃用 ble.backend 忽略（cube.json 与本地恢复）与 HAL 后端开关守卫。
+// 与 HAL 后端开关守卫。
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { BleConfig, ProjectConfig } from '@/model/types'
+import type { ProjectConfig } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { parseProjectFile, serializeProjectFile } from '@/services/projectFile'
 import { useProjectStore } from '@/controllers/project'
@@ -60,17 +60,6 @@ describe('ble cube.json 往返', () => {
     expect(cfg.features.ble).toBe(true)
     expect(cfg.ble?.macSource).toBe('custom')
     expect(cfg.ble?.mac).toBe('AA:BB:CC:DD:EE:FF')
-  })
-
-  it('弃用的 ble.backend（wchble/shim/自研等任意值）一律忽略，其余参数与启用位保持，另存不输出 backend', () => {
-    const original = baseConfig()
-    for (const backend of ['shim', 'wchble', 'custom-stack']) {
-      const legacy = { ...original, ble: { ...original.ble!, backend } }
-      const migrated = expectConfig(legacy)
-      expect(migrated).toEqual(original)
-      expect(migrated.features.ble).toBe(true)
-      expect(JSON.parse(serializeProjectFile(migrated)).ble).not.toHaveProperty('backend')
-    }
   })
 
   it('旧工程（无 ble 字段、features 无 ble）→ 不写 ble/features.ble，保持形状不变', () => {
@@ -226,27 +215,9 @@ describe('store BLE 状态', () => {
     expect(store.features.ble).toBe(false)
   })
 
-  it('loadConfig（本地恢复）忽略弃用的 ble.backend，重新保存不输出 backend', () => {
-    const store = useProjectStore()
-    // 本地恢复不走 parseProjectFile：store 必须自行剥离任意旧 backend 值
-    for (const backend of ['shim', 'wchble', 'custom-stack']) {
-      const bleRaw: BleConfig & { backend: string } = { ...DEFAULT_BLE_CONFIG, role: 'observer', deviceName: 'Restored', backend }
-      store.loadConfig({
-        chip: 'CH582M',
-        features: { embassy: false, debugPrint: true, ble: true },
-        ble: bleRaw,
-      })
-      expect(store.ble.role).toBe('observer')
-      expect(store.ble.deviceName).toBe('Restored')
-      expect(store.features.ble).toBe(true)
-      expect(store.ble).not.toHaveProperty('backend')
-      expect(store.config.ble).not.toHaveProperty('backend')
-      expect(JSON.parse(serializeProjectFile(store.config)).ble).not.toHaveProperty('backend')
-    }
-  })
 })
 
-describe('store BLE 与 HAL 后端（M19.5：legacy 可关不可新开，不自动切换）', () => {
+describe('store BLE 与 HAL 后端（ch58x-hal 已移除且不兼容：未知值可关不可新开）', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -260,18 +231,38 @@ describe('store BLE 与 HAL 后端（M19.5：legacy 可关不可新开，不自�
     expect(store.features.embassy).toBe(false)
   })
 
-  it('legacy HAL 不能新开 BLE、可关闭；不自动切换后端', () => {
+  it('显式 ch58x-hal 不再兼容改写：原样保留按未知后端处理，BLE 可关不可新开', () => {
+    const store = useProjectStore()
+    store.loadConfig({
+      chip: 'CH582M',
+      halBackend: 'ch58x-hal',
+      features: { embassy: false, debugPrint: true, ble: true },
+      ble: { ...DEFAULT_BLE_CONFIG },
+    })
+    expect(store.halBackend).toBe('ch58x-hal')
+    expect(store.effectiveHalBackend).toBe('ch58x-hal')
+    expect(store.features.ble).toBe(true) // 导入启用位保留，导出由生成器现有错误阻止
+    expect(store.config.halBackend).toBe('ch58x-hal')
+    store.setFeatures({ ble: false })
+    expect(store.features.ble).toBe(false)
+    store.setFeatures({ ble: true })
+    expect(store.features.ble).toBe(false) // 非芯片声明后端，新开被拒
+    store.setHalBackend('ch58x-hal')
+    expect(store.halBackend).toBe('ch58x-hal') // 不改写
+  })
+
+  it('不匹配后端（显式 ch32-hal）可关不可新开；不自动切换', () => {
     const store = useProjectStore()
     store.switchDevice('CH582M')
     store.setFeatures({ ble: true })
-    store.setHalBackend('ch58x-hal')
+    store.setHalBackend('ch32-hal')
     // 已启用的 BLE 允许关掉
     store.setFeatures({ ble: false })
     expect(store.features.ble).toBe(false)
-    // legacy 下新开被拒绝
+    // 不匹配后端下新开被拒绝
     store.setFeatures({ ble: true })
     expect(store.features.ble).toBe(false)
-    expect(store.effectiveHalBackend).toBe('ch58x-hal') // 不自动切换
+    expect(store.effectiveHalBackend).toBe('ch32-hal') // 不自动切换
   })
 
   it('无 BLE 能力芯片也拒绝新开；旧导入保留启用位（预检报错）且能关闭', () => {
@@ -293,20 +284,22 @@ describe('store BLE 与 HAL 后端（M19.5：legacy 可关不可新开，不自�
     expect(store.features.ble).toBe(false)
   })
 
-  it('历史工程（缺 halBackend → legacy）保留 BLE 启用位与参数，可关不可新开', () => {
+  it('历史工程（缺 halBackend）按芯片默认 ch5xx-hal 解析，BLE 启用位与参数保留', () => {
     const store = useProjectStore()
     store.loadConfig({
       chip: 'CH582M',
       features: { embassy: false, debugPrint: true, ble: true },
       ble: { ...DEFAULT_BLE_CONFIG, role: 'broadcaster', deviceName: 'LegacyBeacon' },
     })
-    expect(store.effectiveHalBackend).toBe('ch58x-hal')
+    expect(store.halBackend).toBeUndefined()
+    expect(store.effectiveHalBackend).toBe('ch5xx-hal')
     expect(store.features.ble).toBe(true)
     expect(store.ble.role).toBe('broadcaster')
     expect(store.ble.deviceName).toBe('LegacyBeacon')
     store.setFeatures({ ble: false })
     expect(store.features.ble).toBe(false)
+    // 默认后端下允许重新新开
     store.setFeatures({ ble: true })
-    expect(store.features.ble).toBe(false)
+    expect(store.features.ble).toBe(true)
   })
 })

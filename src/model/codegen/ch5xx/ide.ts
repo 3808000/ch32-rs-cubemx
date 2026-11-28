@@ -1,4 +1,4 @@
-// VSCode 配置（D9，M12）：ch58x 生成 settings.json + tasks.json + launch.json。
+// VSCode 配置（D9，M12）：ch5xx 生成 settings.json + tasks.json + launch.json（CH58x 家族 MRS 调试链）。
 // 调试/烧录走 MRS 随附的 WCH fork OpenOCD（`openocd-wch`），ch32rv/wlink/probe-rs 均不支持 CH58x。
 // 工程只引用 PATH 上的 `openocd-wch` 与环境变量 ${env:MRS_OPENOCD_CFG}：
 //   ln -s ~/mrs-openocd/bin/openocd ~/.local/bin/openocd-wch
@@ -96,7 +96,7 @@ export function renderIdeConfigFiles(
     },
     {
       // launch.json 的 preLaunchTask：release-debug 档（debug=2、strip=false）供 GDB 读符号。
-      // ch58x 的 .cargo/config.toml 没有 build-debug 别名（ch32 有），故显式 --profile。
+      // ch5xx 的 .cargo/config.toml 没有 build-debug 别名（ch32 有），故显式 --profile。
       label: CH58X_DEBUG_BUILD_TASK_LABEL,
       type: 'shell',
       command: 'cargo',
