@@ -31,13 +31,15 @@ const backend = computed(() => store.effectiveHalBackend)
 const isCh5xx = computed(() => backend.value === 'ch5xx-hal')
 /** legacy ch58x 后端被选中（仅 CH582 等声明 legacyHalBackend 的芯片可能为 true）。 */
 const isCh58x = computed(() => backend.value === 'ch58x-hal')
-/** M19：芯片是否有 BLE 能力由数据声明（peripherals.ble）决定，与当前 HAL 后端无关。 */
+/** M19：芯片是否有 BLE 能力由数据声明（peripherals.ble）决定；M19.5：新开 BLE 仅限芯片默认 HAL 后端。 */
 const supportsBle = computed(() => !!store.deviceData.peripherals.ble)
+/** M19.5：BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可新开；legacy 后端可关不可新开（不自动切换）。 */
+const bleHalReady = computed(() => backend.value === chip.value.halBackend)
 const toolchain = computed(() => {
   // ch5xx：nightly + rust-src（[unstable] build-std=core，三档一致）
   if (isCh5xx.value) return 'nightly + rust-src（build-std=core）'
-  // legacy ch58x：embassy 档 nightly；blocking/BLE busy-poll 档 stable
-  if (isCh58x.value) return bleEnabled.value ? 'stable' : runtime.value === 'embassy' ? 'nightly' : 'stable'
+  // legacy ch58x：embassy 档 nightly；blocking 档 stable（legacy 不再支持 BLE 导出）
+  if (isCh58x.value) return runtime.value === 'embassy' ? 'nightly' : 'stable'
   return chip.value.nightly ? 'nightly + rust-src' : 'stable'
 })
 /** HAL rev 显示后端感知：ch5xx/ch58x 工程生成物用各自 HAL 的 rev（config.hal.rev 是 ch32 口径）。 */
@@ -74,12 +76,8 @@ const bleNameTooLong = computed(
 function setRuntime(kind: RuntimeKind) {
   if (kind === 'rtic') return
   if (kind === 'embassy' && !embassySupported.value) return
-  // BLE 互锁（M12/M13）：BLE 档使用 busy-poll 运行时，blocking/embassy 切换不影响 BLE 生成；
-  // 仍禁止切回 blocking 以免 store 状态与生成物语义不一致（store 互锁 ble⇒embassy 保持不变）。
-  if (kind === 'blocking' && bleEnabled.value) {
-    store.notify('BLE 档使用 busy-poll 运行时：blocking/embassy 选择不影响 BLE 生成', 'warning')
-    return
-  }
+  // M19.5：BLE 不再强绑 embassy（wchble 生成用协作轮询）；blocking/embassy 是独立的
+  // 普通运行时偏好，BLE 开启时也可自由切换（偏好保留，关闭 BLE 后继续生效）。
   store.setFeatures({ embassy: kind === 'embassy' })
   store.notify(kind === 'embassy' ? '运行时已切换为 embassy（async）' : '运行时已切换为 blocking（阻塞）', 'info')
 }
@@ -91,18 +89,18 @@ function setDebugPrint(v: boolean) {
 // ---- BLE（M12/M19：数据声明的片上外设；数据驱动写 store.ble） ----
 const bleRoleOptions: { value: BleConfig['role']; label: string; desc: string }[] = [
   { value: 'peripheral', label: 'peripheral', desc: '可连接从机：广播 + 简单 GATT 服务（read/notify + write）' },
-  { value: 'broadcaster', label: 'broadcaster', desc: '只广播不连接：adv 短名 + 厂商数据 + 扫描响应完整名' },
-  { value: 'observer', label: 'observer', desc: '只扫描不连接：打印对端地址/RSSI 并周期重扫' },
+  // M19.5：broadcaster/observer 仅为兼容旧工程保留可编辑，尚未接入 wchble 导出
+  { value: 'broadcaster', label: 'broadcaster', desc: '只广播不连接；仅保留配置，当前导出仅 peripheral + LSE' },
+  { value: 'observer', label: 'observer', desc: '只扫描不连接；仅保留配置，当前导出仅 peripheral + LSE' },
 ]
 
 const { macOptions, macSource, macDesc, macDraft, uuidDraft, commitMac, commitUuid } = useBleFields()
 
 const bleRoleDesc = computed(() => bleRoleOptions.find((o) => o.value === store.ble.role)?.desc ?? '')
-const bleBackends = computed(() => store.deviceData.peripherals.ble?.backends ?? [])
-const bleBackend = computed(() => store.ble.backend ?? 'wchble')
 function setBleEnabled(v: boolean) {
-  // 开启自动打开 embassy（setFeatures 内互锁兜底）；BLE 生成按 busy-poll 处理
-  store.setFeatures({ ble: v, ...(v ? { embassy: true } : {}) })
+  // M19.5：不再强制开启 embassy（wchble 生成用协作轮询，运行时偏好独立保留）。
+  store.setFeatures({ ble: v })
+  if (store.features.ble !== v) return // store 守卫拒绝（legacy HAL 新开），已提示
   store.notify(
     v
       ? `BLE 已启用：后端 wchble + Trouble（无 blob），导出含 vendor/wchble 与 vendor/trouble-host；32K 低频域固定 LSE（外部 32.768kHz 晶振）`
@@ -120,10 +118,6 @@ function setHalBackend(value: string) {
 
 function setBleRole(role: BleConfig['role']) {
   store.setBle({ role })
-}
-
-function setBleBackend(id: string) {
-  store.setBle({ backend: id as BleConfig['backend'] })
 }
 
 function setBleName(name: string) {
@@ -405,17 +399,16 @@ function onGenerate() {
                 <el-radio-group
                   :model-value="runtime"
                   size="small"
-                  :disabled="bleEnabled"
                   @change="setRuntime($event as RuntimeKind)"
                 >
-                  <el-radio-button value="blocking" :disabled="bleEnabled">blocking（阻塞）</el-radio-button>
-                  <el-radio-button value="embassy" :disabled="bleEnabled || !embassySupported">embassy（async）</el-radio-button>
+                  <el-radio-button value="blocking">blocking（阻塞）</el-radio-button>
+                  <el-radio-button value="embassy" :disabled="!embassySupported">embassy（async）</el-radio-button>
                   <el-radio-button value="rtic" disabled>rtic</el-radio-button>
                 </el-radio-group>
                 <span class="ps-note">
                   {{
                     bleEnabled
-                      ? `BLE 档：wchble 协作式轮询运行时（nightly + build-std），不初始化 embassy 执行器`
+                      ? `BLE 导出使用 wchble 协作轮询运行时，不初始化 embassy 执行器；blocking/embassy 偏好保留，关闭 BLE 后继续生效`
                       : runtime === 'embassy'
                         ? isCh5xx
                           ? 'embassy 档：time-driver-tmr0；hal::init 内部初始化时间驱动（无 hal::embassy::init）'
@@ -437,7 +430,7 @@ function onGenerate() {
                 <span class="ps-note">
                   {{ isCh5xx
                     ? 'ch5xx-hal 后端：embassy 档提供 GPIO 异步等待与 Timer（time-driver-tmr0）；SPI/I2C/UART 的 async 驱动上游已实现，本期生成器仍生成阻塞初始化。BLE 见下方 BLE 节（wchble）。'
-                    : 'ch58x-hal（legacy）后端：embassy 档提供 GPIO 异步等待与 Timer；UART/SPI/I2C/ADC 仍为阻塞驱动（HAL 无异步外设实现）。BLE 协议栈见下方 BLE 节。' }}
+                    : 'ch58x-hal（legacy）后端：embassy 档提供 GPIO 异步等待与 Timer；UART/SPI/I2C/ADC 仍为阻塞驱动（HAL 无异步外设实现）。BLE 仅支持 ch5xx-hal（wchble + Trouble），legacy 不可新开 BLE。' }}
                 </span>
               </div>
             </div>
@@ -445,7 +438,7 @@ function onGenerate() {
               <div class="ps-label"></div>
               <div class="ps-value">
                 <span class="ps-note ps-runtime-warn">
-                  BLE 档使用 busy-poll 运行时：不初始化 embassy 执行器/Timer（ch5xx 档不启用 HAL 的 embassy/time-driver feature）；GPIO 异步等待本期 BLE 档不提供。
+                  BLE 导出使用 wchble 协作轮询运行时：不初始化 embassy 执行器/Timer（ch5xx 档不启用 HAL 的 embassy/time-driver feature）；运行时偏好独立保留，GPIO 异步等待本期 BLE 档不提供。
                 </span>
               </div>
             </div>
@@ -487,31 +480,24 @@ function onGenerate() {
             <div class="ps-row">
               <div class="ps-label">启用 BLE</div>
               <div class="ps-value">
-                <el-switch :model-value="bleEnabled" size="small" @change="setBleEnabled($event === true)" />
-                <span class="ps-note">开启后生成 src/generated/ble.rs（wchble + Trouble）与启动入口</span>
+                <el-switch :model-value="bleEnabled" size="small" :disabled="!bleEnabled && !bleHalReady" @change="setBleEnabled($event === true)" />
+                <span class="ps-note" :class="{ 'ps-runtime-warn': !bleHalReady }">
+                  {{ bleHalReady
+                    ? '开启后生成 src/generated/ble.rs（wchble + Trouble）与启动入口'
+                    : `当前 HAL 后端为 ${backend}（legacy）：BLE 仅支持 ${chip.halBackend}，请在上方切换后端后再启用（不会自动切换）；已启用的历史配置可关闭` }}
+                </span>
               </div>
             </div>
           </div>
           <p class="ps-note ps-ble-note">
-            BLE 档使用 busy-poll 运行时（连续轮询无 delay）：{{ isCh5xx
+            BLE 导出使用 wchble 协作轮询运行时：{{ isCh5xx
               ? 'ch5xx-hal 不提供 BLE：生成器接入 wchble（RF/LL/软 HCI）与 Trouble Host（GAP/ATT/GATT），不链接任何 WCH BLE 二进制。'
-              : '绕开上游 ch58x-hal embassy 时间驱动（SysTick 空闲停计）与 qingke-rt 启动缺陷（mstatus.MIE=0）。' }}
+              : 'legacy ch58x-hal 不支持 BLE 导出（官方/自研栈与 blob shim 支持已取消）：请切换到 ch5xx-hal 后端，或关闭 BLE。' }}
             32K 低频域缺省 LSE（外部 32.768kHz 晶振，官方模组标配；M14 实机连接建立已验证），导出要求 LSE。
             PA10/PA11（X32KI/X32KO）仍按 M12 契约保留不可分配。
             ATT MTU 协商上限为 64。配对与绑定不在首版导出范围。
           </p>
           <div class="ps-rows">
-            <div class="ps-row">
-              <div class="ps-label">生成后端</div>
-              <div class="ps-value ps-ble-value">
-                <el-radio-group :model-value="bleBackend" size="small" @change="setBleBackend($event as string)">
-                  <el-radio-button v-for="b in bleBackends" :key="b.id" :value="b.id" :disabled="!b.exportable">
-                    {{ b.label }}
-                  </el-radio-button>
-                </el-radio-group>
-                <span class="ps-note">wchble：CH582M LinkRadio + Trouble Host，已在实机通过 GATT 验收；导出内嵌 vendor/wchble 与 vendor/trouble-host</span>
-              </div>
-            </div>
             <div class="ps-row">
               <div class="ps-label">GAP 角色</div>
               <div class="ps-value ps-ble-value">
@@ -520,7 +506,7 @@ function onGenerate() {
                     {{ opt.label }}
                   </el-radio-button>
                 </el-radio-group>
-                <span class="ps-note">{{ bleRoleDesc }}；central 上游无示例，本期不开放</span>
+                <span class="ps-note" :class="{ 'ps-runtime-warn': store.ble.role !== 'peripheral' }">{{ bleRoleDesc }}；central 上游无示例，本期不开放</span>
               </div>
             </div>
             <div class="ps-row">
@@ -562,7 +548,7 @@ function onGenerate() {
                 <span class="ps-note" :class="{ 'ps-runtime-warn': (store.ble.clock32k ?? 'lse') === 'lsi' }">
                   {{ (store.ble.clock32k ?? 'lse') === 'lse'
                     ? `wchble 首版固定外部 32.768kHz 晶振（生成 board 初始化里上电 XT32K）；连接建立实机已验证`
-                    : `此后端要求外部 32.768 kHz 晶振，请选 LSE` }}
+                    : `仅保留配置，当前导出仅 peripheral + LSE；请选 LSE` }}
                 </span>
               </div>
             </div>

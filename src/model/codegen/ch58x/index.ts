@@ -1,13 +1,13 @@
-// ch58x-hal 后端入口（M11 管线 / M12 BLE / M13 BLE busy-poll）：CH58x 系（CH582M 等）独立代码生成管线。
-// 契约见 docs/CH58X_BACKEND_CONTRACT.md 与 docs/CH58X_BLE_CONTRACT.md；HAL 签名核对 reference/ch58x-hal @ 611954e
-// （uart.rs / spi.rs / i2c.rs / adc.rs / gpio.rs / sysctl.rs / delay.rs / embassy/mod.rs / ble/*）。
+// ch58x-hal 后端入口（M11 管线）：CH58x 系（CH582M 等）独立代码生成管线，仅非 BLE 工程。
+// 契约见 docs/CH58X_BACKEND_CONTRACT.md；HAL 签名核对 reference/ch58x-hal @ 611954e
+// （uart.rs / spi.rs / i2c.rs / adc.rs / gpio.rs / sysctl.rs / delay.rs / embassy/mod.rs）。
 //
 // 与 ch32 管线的差异（有意为之，见契约 D2–D14）：
 // - 生成区结构相同（src/generated/** + 用户区 main.rs），但 Rust API 全部换成 ch58x-hal；
-// - 运行时三档：blocking（stable + #[qingke_rt::entry]）、embassy（nightly + entry 宏 + hal::embassy::init）
-//   与 BLE busy-poll（stable + #[qingke_rt::entry] + csrs mstatus,8 + TMOS 忙等泵，M13）；
-// - 不生成 exti.rs / irq.rs / DMA / Timer / PWM；M12 起生成 BLE（generated/ble.rs，三角色）与
-//   MRS OpenOCD 调试链（launch.json + gdbserver/烧录任务，两线调试需 ISP/BOOT 开启）。
+// - 运行时两档：blocking（stable + #[qingke_rt::entry]）与 embassy（nightly + entry 宏 + hal::embassy::init）；
+// - 不生成 exti.rs / irq.rs / DMA / Timer / PWM；生成 MRS OpenOCD 调试链
+//   （launch.json + gdbserver/烧录任务，两线调试需 ISP/BOOT 开启）；
+// - BLE 一律拒绝导出（官方 LIBCH58xBLE.a 与自研栈支持已取消，BLE 只走 ch5xx-hal 的 wchble 接口）。
 import type { CodegenResult, CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import { checkConflicts } from '@/model/conflicts'
 import { derivePeripheralUsage } from '@/model/peripherals'
@@ -36,9 +36,7 @@ export function generateCh58xProject(
   sel: CodegenSelection,
 ): CodegenResult {
   const ble = config.features?.ble ?? false
-  // BLE（WCH blob shim / LIBCH58xBLE.a）已归档：运行时只看非 BLE 工程，BLE 请求在下方直接报错。
   const embassy = config.features?.embassy ?? false
-  // 时钟生成被 BLE 强制打开（历史行为；BLE 已归档后仅跟随 selection）
   const clockUsed = sel.clock
 
   // 1. 配置期冲突（error 阻止导出）；unlockedPins 与 preflight 保持一致（CH582M 的 PB23=nrst 可解锁）
@@ -51,7 +49,7 @@ export function generateCh58xProject(
   const usages = derivePeripheralUsage(config, data)
   errors.push(...generationErrors(config, data, usages))
   if (clockUsed) errors.push(...peripheralClockErrors(config, data, usages, 'ch58x-hal'))
-  // 2b. BLE：WCH blob shim / LIBCH58xBLE.a 已归档，wchble 生成后端尚未接通（19.4）→ 阻塞导出
+  // 2b. BLE：本后端不支持 BLE 导出（官方/自研栈支持已取消），BLE 只走 ch5xx-hal 的 wchble 接口
   if (ble) {
     errors.push({
       code: 'BLE_BACKEND_UNSUPPORTED',
@@ -62,16 +60,13 @@ export function generateCh58xProject(
   }
 
   // 3. 时钟：只支持 PLL（预设方法或显式 ClockSrc::PLL(div)）
-  const clockPlan = {
-    ...resolveClock(config, data),
-    enableLse: false,
-  }
+  const clockPlan = resolveClock(config, data)
   if (clockUsed && clockPlan.error) errors.push(clockPlan.error)
 
   if (errors.length > 0) return { files: [], errors }
 
   // warning 不放进 errors（任何条目都会阻止导出）；通过 README/报告诚实标注
-  const warnings = featureWarnings(config, { usages }).map((w) => w.message)
+  const warnings = featureWarnings(config).map((w) => w.message)
   const files: GeneratedFile[] = []
   const modules: string[] = []
 
@@ -100,20 +95,19 @@ export function generateCh58xProject(
   if (sel.i2c) addPeri(renderI2c(usages))
   if (sel.adc) addPeri(renderAdc(usages))
 
-  // BLE 脚手架已归档：不再生成 src/generated/ble.rs
   files.push(renderCoreGenerated(config, data, sel, modules, peripherals))
 
   // 6. main.rs（用户区，始终生成）
   files.push({
     path: 'src/main.rs',
-    content: render(T.MAIN_RS_TPL, { embassy, clockUsed, ble: false }),
+    content: render(T.MAIN_RS_TPL, { embassy, clockUsed }),
   })
 
   // 7. cube.json（配置回读；ble 字段随 config 原样序列化）
   files.push(renderCubeFile(config))
 
   // 8. README / HTML 报告
-  if (sel.readme) files.push(renderReadme(config, data, sel, embassy, files, warnings, ble))
+  if (sel.readme) files.push(renderReadme(config, data, sel, embassy, files, warnings))
   if (sel.htmlReport) files.push(renderCh58xHtmlReport(config, data, sel, files, embassy))
 
   return { files: withFileGroups(files), errors: [] }

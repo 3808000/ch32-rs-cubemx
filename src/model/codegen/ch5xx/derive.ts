@@ -297,8 +297,6 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
   return out
 }
 
-// ---------- BLE 生成期校验已归档（见 archive/m18-ble-shim）：BLE 请求在 index.ts 直接报错 ----------
-
 // ---------- 警告（不阻止导出；供 README/报告展示） ----------
 
 export interface FeatureWarningContext {

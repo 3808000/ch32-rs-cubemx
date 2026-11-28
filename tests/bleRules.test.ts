@@ -1,12 +1,17 @@
-// BLE 冲突规则单元测试（M12，契约 D2/D3/D7）：
+// BLE 冲突规则单元测试（M12，契约 D3/D7；M19.5 唯一栈 wchble + Trouble）：
 // 覆盖各冲突码的触发/不触发、设备名 UTF-8 字节边界、MAC 格式与"BLE 未启用零冲突"。
+// M19.5：BLE 不再强绑 embassy（wchble 生成用协作轮询）；设备无 BLE 能力明确阻塞。
+// 注：fixture 省略 halBackend 时按旧工程解析为 legacy ch58x-hal——HAL 侧导出阻塞
+// 由 legacy 生成器负责，本规则不重复拦截（避免双重报错）。
 import { describe, expect, it } from 'vitest'
 import type { BleConfig, Conflict, PinAssignment, ProjectConfig, PeripheralState } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { checkConflicts } from '@/model/conflicts'
 import { getDeviceData } from '@/model/device'
+import { defaultClock, presetToConfig } from '@/model/clock'
 
 const data = getDeviceData('CH582M')
+const v003 = getDeviceData('CH32V003F4P6')
 
 function ble(overrides: Partial<BleConfig> = {}): BleConfig {
   return { ...DEFAULT_BLE_CONFIG, ...overrides }
@@ -18,19 +23,28 @@ function pin(name: string, mode: PinAssignment['mode'] = 'INPUT'): PinAssignment
 
 function makeConfig(
   opts: {
+    chip?: string
+    halBackend?: string
     pins?: PinAssignment[]
     features?: ProjectConfig['features']
     bleConfig?: BleConfig
     peripherals?: Record<string, PeripheralState>
   } = {},
 ): ProjectConfig {
+  const chip = opts.chip ?? 'CH582M'
+  const device = getDeviceData(chip)
+  // 缺省应用 BLE 验证过的系统时钟预设，排除 BLE_SYSCLK_UNSUPPORTED 噪声
+  const preset = device.clock.presets.find((item) => item.id === device.peripherals.ble?.clockPreset)
   return {
     version: 1,
-    chip: 'CH582M',
+    chip,
     projectName: 'ble-test',
+    // 省略 halBackend：历史 cube.json 兼容路径（resolveHalBackend → legacy）
+    ...(opts.halBackend ? { halBackend: opts.halBackend } : {}),
     pins: opts.pins ?? [],
     naming: { prefix: '' },
     peripherals: opts.peripherals ?? {},
+    clock: preset ? presetToConfig(device.clock, preset, defaultClock(device.clock)) : undefined,
     features: opts.features ?? { embassy: true, debugPrint: false, ble: true },
     hal: { rev: 'test' },
     ble: opts.bleConfig ?? ble(),
@@ -66,18 +80,44 @@ describe('BLE 未启用', () => {
   })
 })
 
-describe('BLE_REQUIRES_EMBASSY', () => {
-  it('正：ble 开、embassy 关 → error', () => {
-    const out = checkConflicts(makeConfig({ features: { embassy: false, debugPrint: false, ble: true } }), data)
-    const c = byCode(out, 'BLE_REQUIRES_EMBASSY')
-    expect(c).toHaveLength(1)
-    expect(c[0].level).toBe('error')
-    expect(c[0].message).toContain('embassy')
+describe('运行时解耦（M19.5：删除 M12 强绑 embassy 的错误）', () => {
+  it('ble 开、embassy 关 → 零 BLE 冲突（wchble 生成用协作轮询，不依赖 embassy）', () => {
+    const out = checkConflicts(
+      makeConfig({ features: { embassy: false, debugPrint: false, ble: true } }),
+      data,
+    )
+    expect(bleCodes(out)).toEqual([])
   })
 
-  it('反：ble + embassy 同开 → 无该错误', () => {
+  it('ble + embassy 同开 → 同样零 BLE 冲突（运行时偏好独立保留）', () => {
     const out = checkConflicts(makeConfig(), data)
-    expect(byCode(out, 'BLE_REQUIRES_EMBASSY')).toHaveLength(0)
+    expect(bleCodes(out)).toEqual([])
+  })
+})
+
+describe('设备能力与 HAL 阻塞分工（M19.5）', () => {
+  it('无 BLE 能力的器件开启 BLE → BLE_BACKEND_UNSUPPORTED error，其余 BLE 规则不再触发', () => {
+    const out = checkConflicts(
+      makeConfig({ chip: 'CH32V003F4P6', features: { embassy: false, debugPrint: false, ble: true } }),
+      v003,
+    )
+    const c = byCode(out, 'BLE_BACKEND_UNSUPPORTED')
+    expect(c).toHaveLength(1)
+    expect(c[0].level).toBe('error')
+    expect(c[0].message).toContain('未声明 BLE 能力')
+    expect(bleCodes(out)).toEqual(['BLE_BACKEND_UNSUPPORTED'])
+  })
+
+  it('fixture 省略 halBackend（按旧工程走 ch58x-hal）→ 规则不重复阻塞 HAL（留给 legacy 生成器）', () => {
+    const cfg = makeConfig()
+    expect(cfg.halBackend).toBeUndefined()
+    const out = checkConflicts(cfg, data)
+    expect(byCode(out, 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
+  })
+
+  it('显式 legacy halBackend → 规则同样不报 HAL 阻塞（导出阻塞由 legacy 生成器负责）', () => {
+    const out = checkConflicts(makeConfig({ halBackend: 'ch58x-hal' }), data)
+    expect(byCode(out, 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
   })
 })
 

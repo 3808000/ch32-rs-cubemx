@@ -84,7 +84,6 @@ function asString(value: unknown, fallback = ''): string {
 /** BLE 配置的合法枚举（与 types 的 BleConfig 保持一致）。 */
 const BLE_ROLES: readonly BleConfig['role'][] = ['peripheral', 'broadcaster', 'observer']
 const BLE_MAC_SOURCES: readonly BleConfig['macSource'][] = ['factory', 'custom', 'default']
-const BLE_BACKENDS: readonly NonNullable<BleConfig['backend']>[] = ['wchble']
 
 /** BLE 数值边界（广播间隔按 BLE 规范 20..10240ms；UUID16 为 0..0xFFFF）。 */
 export const BLE_ADV_INTERVAL_MIN_MS = 20
@@ -100,7 +99,9 @@ function intInRange(value: unknown, min: number, max: number, fallback: number):
  * 宽松解析 cube.json 的 ble 节（M12，契约 D1）。
  * - 结构性非法（role/macSource 不在枚举内）→ 丢弃整个 ble，保留其余配置；
  * - 单字段缺失/越界 → 回退 DEFAULT_BLE_CONFIG 对应值（不拒绝导入）；
- * - mac 仅在字符串时保留（格式合法性与 custom 约束由 BLE_MAC_INVALID 冲突规则负责）。
+ * - mac 仅在字符串时保留（格式合法性与 custom 约束由 BLE_MAC_INVALID 冲突规则负责）；
+ * - M19.5：弃用的 ble.backend（显式 wchble/shim/自研等任意值）一律忽略，
+ *   其余 BLE 参数与启用位保持，重新保存不输出 backend（唯一栈 wchble + Trouble）。
  */
 export function parseBleConfig(raw: unknown): BleConfig | undefined {
   if (!isRecord(raw)) return undefined
@@ -122,9 +123,6 @@ export function parseBleConfig(raw: unknown): BleConfig | undefined {
     clock32k: raw.clock32k === 'lsi' ? 'lsi' : 'lse',
   }
   if (typeof raw.mac === 'string') ble.mac = raw.mac
-  if (BLE_BACKENDS.includes(raw.backend as NonNullable<BleConfig['backend']>)) {
-    ble.backend = raw.backend as NonNullable<BleConfig['backend']>
-  }
   return ble
 }
 

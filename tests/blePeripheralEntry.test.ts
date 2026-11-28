@@ -1,4 +1,6 @@
 // M19：BLE 作为数据驱动的片上外设入口（列表/工作区/冲突）。
+// M19.5：唯一栈 wchble + Trouble——ble 能力存在即接入，无后端列表；
+// 弃用的 ble.backend 一律忽略；HAL 侧导出阻塞由 legacy 生成器负责（规则不重复拦截）。
 import { describe, expect, it } from 'vitest'
 import type { BleConfig, ProjectConfig } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
@@ -33,15 +35,15 @@ function bleConfig(patch: Partial<BleConfig>): BleConfig {
 }
 
 describe('BLE 外设数据声明', () => {
-  it('CH582M 声明 BLE 实例、后端与资源', () => {
+  it('CH582M 声明 BLE 实例与资源（唯一栈 wchble + Trouble，无后端列表）', () => {
     const cap = ch582.peripherals.ble
     expect(cap?.instance).toBe('BLE')
     expect(cap?.category).toBe('Wireless')
     expect(cap?.roles).toEqual(['peripheral', 'broadcaster', 'observer'])
-    expect(cap?.backends.map((b) => b.id)).toEqual(['wchble'])
-    expect(cap?.backends.every((b) => b.exportable)).toBe(true)
+    expect(cap).not.toHaveProperty('backends')
     expect(cap?.interrupts).toEqual(['BLEB', 'BLEL'])
     expect(cap?.requires?.lse).toBe(true)
+    expect(cap?.requires).not.toHaveProperty('embassy')
   })
 
   it('无 BLE 能力的芯片不显示入口', () => {
@@ -63,17 +65,22 @@ describe('Peripherals 列表', () => {
   })
 })
 
-describe('BLE 后端字段往返', () => {
-  it('缺省不写 backend；显式 wchble 可往返，非法值忽略', () => {
+describe('弃用 backend 字段忽略（M19.5）', () => {
+  it('缺省不写 backend；任意旧值（显式 wchble/shim/自研）解析后丢弃，其余参数与启用位保留', () => {
     const base = config()
     expect(serializeProjectFile(base)).not.toContain('"backend"')
-    const wch = { ...base, ble: { ...DEFAULT_BLE_CONFIG, backend: 'wchble' as const } }
-    const parsed = parseProjectFile(serializeProjectFile(wch))
-    expect('config' in parsed && parsed.config.ble?.backend).toBe('wchble')
-    const raw = JSON.parse(serializeProjectFile(base))
-    raw.ble.backend = 'bogus'
-    const invalid = parseProjectFile(JSON.stringify(raw))
-    expect('config' in invalid && invalid.config.ble?.backend).toBeUndefined()
+    for (const backend of ['wchble', 'shim', 'custom-stack']) {
+      const raw = JSON.parse(serializeProjectFile(base))
+      raw.ble.backend = backend
+      const parsed = parseProjectFile(JSON.stringify(raw))
+      expect('config' in parsed).toBe(true)
+      if ('config' in parsed) {
+        expect(parsed.config.ble).not.toHaveProperty('backend')
+        expect(parsed.config.ble).toEqual(DEFAULT_BLE_CONFIG)
+        expect(parsed.config.features.ble).toBe(true)
+        expect(serializeProjectFile(parsed.config)).not.toContain('"backend"')
+      }
+    }
   })
 })
 
@@ -109,6 +116,13 @@ describe('BLE 资源冲突', () => {
     expect(c[0].message).toContain('observer')
   })
 
+  it('历史 broadcaster/observer 配置保留：角色在数据声明内 → 无 BLE_ROLE_UNSUPPORTED', () => {
+    for (const role of ['broadcaster', 'observer'] as const) {
+      const out = checkConflicts(config({ ble: bleConfig({ role }) }), ch582)
+      expect(out.filter((x) => x.code === 'BLE_ROLE_UNSUPPORTED')).toHaveLength(0)
+    }
+  })
+
   it('LSI 32K → BLE_CLOCK_UNSUPPORTED error；LSE 缺省无该项', () => {
     const lsi = checkConflicts(config({ ble: bleConfig({ clock32k: 'lsi' }) }), ch582)
     expect(lsi.find((x) => x.code === 'BLE_CLOCK_UNSUPPORTED')?.level).toBe('error')
@@ -127,25 +141,24 @@ describe('BLE 资源冲突', () => {
     expect(uart.find((item) => item.code === 'BLE_CONSOLE_IN_USE')?.peripheral).toBe('UART1')
   })
 
-  it('backend=wchble 与缺省后端 → 无 BLE_BACKEND_UNSUPPORTED（已开放导出）', () => {
-    const explicit = checkConflicts(config({ ble: bleConfig({ backend: 'wchble' }) }), ch582)
-    expect(explicit.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
-    const fallback = checkConflicts(config(), ch582)
-    expect(fallback.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
+  it('唯一栈缺省配置 → 无 BLE_BACKEND_UNSUPPORTED', () => {
+    const out = checkConflicts(config(), ch582)
+    expect(out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
   })
 
-  it('器件数据没有可导出后端 → BLE_BACKEND_UNSUPPORTED error', () => {
-    const data = {
-      ...ch582,
-      peripherals: {
-        ...ch582.peripherals,
-        ble: { ...ch582.peripherals.ble!, backends: ch582.peripherals.ble!.backends.map((b) => ({ ...b, exportable: false })) },
-      },
-    }
-    const out = checkConflicts(config(), data)
+  it('fixture 省略 halBackend（按旧工程走 ch58x-hal）→ 规则不重复阻塞 HAL（留给 legacy 生成器）', () => {
+    const cfg = config()
+    delete cfg.halBackend
+    const out = checkConflicts(cfg, ch582)
+    expect(out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')).toHaveLength(0)
+  })
+
+  it('无 BLE 能力的器件开启 BLE → BLE_BACKEND_UNSUPPORTED error', () => {
+    const out = checkConflicts(config({ chip: 'CH32V003F4P6' }), v003)
     const c = out.filter((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
     expect(c).toHaveLength(1)
     expect(c[0].level).toBe('error')
+    expect(c[0].message).toContain('未声明 BLE 能力')
   })
 
   it('BLE 关闭时资源规则不触发', () => {

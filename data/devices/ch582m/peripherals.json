@@ -111,14 +111,11 @@
     "instance": "BLE",
     "category": "Wireless",
     "roles": ["peripheral", "broadcaster", "observer"],
-    "backends": [
-      { "id": "wchble", "label": "wchble + Trouble（无 blob）", "exportable": true, "notes": "M19 唯一后端：wchble LinkRadio + 软 HCI + Trouble Host（无 blob）。19.4 生成工程已在 CH582M 实机通过 GATT 验收；WCH blob shim 已于 2026-11-26 归档（archive/m18-ble-shim）" }
-    ],
     "interrupts": ["BLEB", "BLEL"],
     "timers": ["TMR0", "TMR1", "TMR2"],
-    "requires": { "lse": true, "embassy": true },
+    "requires": { "lse": true },
     "clockPreset": "80MHZ_PLL",
     "console": { "peripheral": "UART1", "pin": "PA9" },
-    "notes": "CH582/583 片上 BLE：无 AF 引脚；32K 低频域独立，LSE 为连接稳定性缺省。"
+    "notes": "CH582/583 片上 BLE：无 AF 引脚；32K 低频域独立，LSE 为连接稳定性缺省。wchble + Trouble（无 blob）随 ch5xx-hal 后端导出，协作轮询运行时；当前导出仅 peripheral + LSE，broadcaster/observer/LSI 仅保留配置。"
   }
 }

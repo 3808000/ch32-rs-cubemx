@@ -72,7 +72,7 @@ export interface ProjectConfig {
   peripherals?: Record<string, PeripheralState>
   features: { embassy: boolean; debugPrint: boolean; ble?: boolean }
   hal: { rev: string }
-  /** BLE 协议栈配置（M12，仅 ch58x-hal 后端）。可选，向后兼容；features.ble 为启用开关。 */
+  /** BLE 协议栈配置（M19.5：唯一栈 wchble + Trouble，随芯片默认 HAL 后端导出）。可选，向后兼容；features.ble 为启用开关。 */
   ble?: BleConfig
   /** 显式解锁的特殊引脚（NRST/SWD/OSC）。可选，向后兼容；导入/导出往返保留。 */
   unlockedPins?: string[]
@@ -87,13 +87,11 @@ export interface ProjectConfig {
 }
 
 /**
- * BLE 协议栈配置（M12，ch58x-hal @611954e 逐字核实，见 docs/CH58X_BLE_CONTRACT.md）。
- * 约束：BLE 必须 embassy 运行时 + LSE 32.768kHz 晶振（HAL SelRTCClock=0 硬编码）；
- * central 角色上游无示例，本期不开放。
+ * BLE 协议栈配置（M19.5 产品裁决：唯一栈 wchble Controller + Trouble Host，无 WCH blob）。
+ * 生成使用协作轮询运行时，不强制 embassy（blocking/embassy 是独立的普通运行时偏好）；
+ * 导出要求 LSE 32.768kHz 晶振（数据层 ble.requires.lse）。central 角色上游无示例，本期不开放。
+ * 历史 broadcaster/observer 配置保留（角色合法性由数据层 ble.roles 驱动）。
  */
-/** M19：BLE 生成后端。shim（WCH blob）已归档，只保留 wchble。 */
-export type BleBackendId = 'wchble'
-
 export const DEFAULT_WCHBLE_ADDRESS = 'C1:FF:EE:58:02:03'
 
 export interface BleConfig {
@@ -118,8 +116,6 @@ export interface BleConfig {
    * 实机连接建立已验证）；lsi=内部 32K（无晶振板回退；SelRTCClock=1，未移植 LSI 校准，连接稳定性未保证）。
    * 可选字段，旧 cube.json 缺省按 lse 处理。 */
   clock32k?: 'lse' | 'lsi'
-  /** M19：生成后端；目前只有 wchble（shim 已归档，不可导出）。 */
-  backend?: BleBackendId
 }
 
 /** BLE 缺省配置（M12）：peripheral + 出厂 MAC + 100ms 广播 + FFE0/FFE1/FFE2 服务（对齐上游 ble-blinky 示例 UUID）。 */

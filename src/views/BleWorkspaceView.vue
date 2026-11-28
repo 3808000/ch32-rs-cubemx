@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // M19：BLE 单实例工作区。BLE 不是 AF 引脚外设，配置复用 store.ble / features.ble；
-// 实例、后端与资源占用来自 data/devices/<chip>/peripherals.json 的 ble 节。
+// 实例与资源占用来自 data/devices/<chip>/peripherals.json 的 ble 节。
+// M19.5：唯一栈 wchble + Trouble（无后端选择 UI）；仅芯片默认 HAL 后端可新开 BLE。
 import { computed } from 'vue'
 import { Setting } from '@element-plus/icons-vue'
 import WorkspaceHeader from '@/components/peripherals/WorkspaceHeader.vue'
@@ -40,8 +41,9 @@ const nameTooLong = computed(
 
 const ROLE_DESC: Record<string, string> = {
   peripheral: '可连接从机：广播 + 简单 GATT 服务（read/notify + write）',
-  broadcaster: '只广播不连接：adv 短名 + 厂商数据 + 扫描响应完整名',
-  observer: '只扫描不连接：打印对端地址/RSSI 并周期重扫',
+  // M19.5：broadcaster/observer 仅为兼容旧工程保留可编辑，尚未接入 wchble 导出
+  broadcaster: '只广播不连接；仅保留配置，当前导出仅 peripheral + LSE',
+  observer: '只扫描不连接；仅保留配置，当前导出仅 peripheral + LSE',
 }
 
 const roleOptions = computed(() =>
@@ -53,15 +55,17 @@ const roleOptions = computed(() =>
 )
 const roleDesc = computed(() => roleOptions.value.find((o) => o.value === store.ble.role)?.desc ?? '')
 
-const backends = computed(() => cap.value?.backends ?? [])
-const backend = computed(() => store.ble.backend ?? 'wchble')
+/** M19.5：BLE 仅在芯片默认 HAL 后端（如 ch5xx-hal）可用；legacy 后端可关不可新开。 */
+const halReady = computed(() => store.effectiveHalBackend === store.deviceData.chip.halBackend)
 
 const { macOptions, macSource, macDesc, macDraft, uuidDraft, commitMac, commitUuid } = useBleFields()
 
 const docUrl = computed(() => store.deviceData.chip.docUrl || 'https://www.wch.cn/')
 
 function setEnabled(v: boolean) {
-  store.setFeatures({ ble: v, ...(v ? { embassy: true } : {}) })
+  // M19.5：不再强制开启 embassy（wchble 生成用协作轮询，运行时偏好独立保留）。
+  store.setFeatures({ ble: v })
+  if (store.features.ble !== v) return // store 守卫拒绝（legacy HAL 新开），已提示
   store.notify(
     v
       ? 'BLE 已启用：会占用 BLEB/BLEL 中断与 32K 低频域；PA10/PA11 保留给 LSE'
@@ -72,9 +76,6 @@ function setEnabled(v: boolean) {
 
 function setRole(role: BleConfig['role']) {
   store.setBle({ role })
-}
-function setBackend(id: string) {
-  store.setBle({ backend: id as BleConfig['backend'] })
 }
 function setName(name: string) {
   store.setBle({ deviceName: name })
@@ -121,12 +122,26 @@ function setClock32k(v: 'lse' | 'lsi') {
           type="info"
           :closable="false"
           title="BLE Not Configured"
-          description="启用后使用 busy-poll 运行时，并占用 BLEB/BLEL 中断与 32K 低频域。"
+          description="启用后使用 wchble + Trouble 协作轮询运行时，并占用 BLEB/BLEL 中断与 32K 低频域。"
         />
-        <el-button type="primary" @click="setEnabled(true)">Enable BLE</el-button>
+        <el-alert
+          v-if="!halReady"
+          type="warning"
+          :closable="false"
+          :title="`BLE 需要 ${store.deviceData.chip.halBackend} 后端`"
+          :description="`当前 HAL 后端为 ${store.effectiveHalBackend}（legacy），不支持 BLE。请在 Project settings → Runtime 切换 HAL 后端后再启用（不会自动切换）。`"
+        />
+        <el-button type="primary" :disabled="!halReady" @click="setEnabled(true)">Enable BLE</el-button>
       </div>
 
       <template v-else>
+        <el-alert
+          v-if="!halReady"
+          type="warning"
+          :closable="false"
+          title="当前 HAL 后端不支持 BLE 导出"
+          :description="`历史配置已保留；${store.effectiveHalBackend}（legacy）的 BLE 导出被阻塞。请切换到 ${store.deviceData.chip.halBackend} 后端，或关闭 BLE。`"
+        />
         <section class="ble-card">
           <h3 class="ble-card-title">GAP</h3>
           <div class="ble-rows">
@@ -138,7 +153,7 @@ function setClock32k(v: 'lse' | 'lsi') {
                     {{ opt.label }}
                   </el-radio-button>
                 </el-radio-group>
-                <span class="ble-note">{{ roleDesc }}</span>
+                <span class="ble-note" :class="{ 'ble-warn': store.ble.role !== 'peripheral' }">{{ roleDesc }}</span>
               </div>
             </div>
             <div class="ble-row">
@@ -178,10 +193,10 @@ function setClock32k(v: 'lse' | 'lsi') {
                   <el-radio-button value="lse">LSE 外部晶振</el-radio-button>
                   <el-radio-button value="lsi">LSI 内部</el-radio-button>
                 </el-radio-group>
-                <span class="ble-note">
+                <span class="ble-note" :class="{ 'ble-warn': (store.ble.clock32k ?? 'lse') === 'lsi' }">
                   {{ (store.ble.clock32k ?? 'lse') === 'lse'
                     ? '缺省：32.768kHz 晶振；PA10/PA11 保留'
-                    : '此后端要求外部 32.768 kHz 晶振，请选 LSE' }}
+                    : '仅保留配置，当前导出仅 peripheral + LSE；请选 LSE' }}
                 </span>
               </div>
             </div>
@@ -245,23 +260,13 @@ function setClock32k(v: 'lse' | 'lsi') {
         </section>
 
         <section class="ble-card">
-          <h3 class="ble-card-title">后端与资源</h3>
+          <h3 class="ble-card-title">资源与前置条件</h3>
           <div class="ble-rows">
             <div class="ble-row">
-              <div class="ble-label">生成后端</div>
-              <div class="ble-value ble-backends">
-                <el-radio-group :model-value="backend" size="small" @change="setBackend($event as string)">
-                  <el-radio-button v-for="b in backends" :key="b.id" :value="b.id" :disabled="!b.exportable">
-                    {{ b.label }}
-                  </el-radio-button>
-                </el-radio-group>
-                <div v-for="b in backends" :key="`${b.id}-note`" class="ble-backend">
-                  <span class="ble-backend-name">{{ b.label }}</span>
-                  <el-tag size="small" :type="b.exportable ? 'success' : 'info'">
-                    {{ b.exportable ? '可导出' : '接入中' }}
-                  </el-tag>
-                  <span v-if="b.notes" class="ble-note">{{ b.notes }}</span>
-                </div>
+              <div class="ble-label">协议栈</div>
+              <div class="ble-value">
+                <el-tag size="small" type="success">wchble + Trouble（唯一栈，无 blob）</el-tag>
+                <span class="ble-note">随 {{ store.deviceData.chip.halBackend }} 后端导出；不链接任何 WCH BLE 二进制</span>
               </div>
             </div>
             <div class="ble-row">
@@ -398,21 +403,6 @@ function setClock32k(v: 'lse' | 'lsi') {
   border: 1px solid var(--mx-border);
   border-radius: 4px;
   padding: 1px 6px;
-}
-.ble-backends {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-.ble-backend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.ble-backend-name {
-  font-family: var(--mx-font-mono);
-  font-size: 11px;
 }
 .ble-actions {
   padding: 10px 0 6px;

@@ -15,7 +15,7 @@
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
-- **BLE 配置（CH582M）**：Peripherals → Wireless/BLE 单实例工作区，数据驱动的 peripheral（含简单 GATT 服务）/ broadcaster / observer 三角色，广播名、间隔、静态随机地址、UUID16 等参数。导出走 **`wchble`（RF/LL/软 HCI）+ Trouble Host（GAP/ATT/GATT）**，无任何 WCH BLE 二进制；WCH blob shim 与 CH58x BLE 生成路径已于 2026-11-26 归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)）。首版只导出 peripheral + ch5xx-hal + 80 MHz 系统时钟 + 外部 32.768 kHz；导出包内嵌 `vendor/wchble`、`vendor/trouble-host`、`vendor/host-macros`，依赖缓存齐备时可离线构建。
+- **CH582M BLE** 可在 Peripherals → Wireless/BLE 工作区配置。导出只使用 `wchble` 和 Trouble Host，当前支持 peripheral 角色。BLE 默认关闭，M19.5 验收尚未完成。配置要求与旧工程迁移见下文 M19 段。WCH 官方栈和自研实现的历史材料见 [M18 归档](archive/m18-ble-shim/README.md)。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
 - **代码生成**：`src/generated/**` 每次导出整体重写，`src/main.rs` 永不覆盖；导出工程内嵌完整 vendor HAL 并以 path 依赖引用；H417 生成双核 Cargo workspace；导出前有冲突预览与逐文件决议，保留用户手改内容。
 - **工程回读与管理**：`cube.json` 导入/导出可往返编辑；桌面端磁盘工程库、自动保存、最近工程、全局撤销/重做、Monaco 只读预览与 diff、HTML 单文件报告、可选 VS Code 配置。
@@ -31,11 +31,11 @@
 | CH32V307VCT6 | LQFP100 | QingKe V4F（RV32IMAFC） | `riscv32imfc-unknown-none-elf`（自定义 target，build-std）· nightly | ✅ ch32-hal（blocking / embassy） |
 | CH32X035C8T6 | LQFP48 | QingKe V4C（RV32IMAC） | `riscv32imc-unknown-none-elf` · stable | ✅ ch32-hal（blocking / embassy） |
 | CH32H417QEU6 | QFN128 | QingKe V3F + V5F 双核 | `riscv32imafc` / `riscv32imafbc` · stable | ✅ ch32-hal（双核 workspace，`cargo xtask build`；embassy 档暂不开放——双核异步路径待端到端验证） |
-| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · nightly（build-std） | ✅ ch5xx-hal（blocking / embassy）；legacy ch58x-hal opt-in（blocking / embassy）；BLE = wchble + Trouble（peripheral，实机 GATT 验证） |
+| CH582M | QFN48 | QingKe V4A（RV32IMAC） | `riscv32imc-unknown-none-elf` · ch5xx 档 nightly（build-std）；legacy 档 blocking stable / embassy nightly | ✅ ch5xx-hal（blocking / embassy）；legacy ch58x-hal opt-in（blocking / embassy）；BLE = wchble + Trouble（peripheral，实机 GATT 验证） |
 
 说明：CH582M 编译目标刻意选用 `riscv32imc`，以规避其 QingKe 原子指令缺陷（上游认可的回退路径），不属于数据错误。芯片差异由 `data/devices/<chip>/` 下的 JSON 数据表达，新增同族芯片以数据接入为主。
 
-说明（M17/M19）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），可在 Project settings 切回 legacy ch58x-hal。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**：其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`，纯 git rev 依赖会直接 panic。ch5xx 档使用 nightly + `build-std=["core"]`（需要 `rust-src`），legacy 档仍为 stable。**BLE 说明**：`ch5xx-ble` shim 与 CH58x BLE 生成路径已归档（[archive/m18-ble-shim](archive/m18-ble-shim/README.md)），BLE 导出使用 `wchble` 与 Trouble Host。
+说明（M17/M19）：CH582M 默认 HAL 后端为 ch5xx-hal（`875651b6`），可在 Project settings 切回 legacy ch58x-hal，普通 blocking 与 embassy 生成继续支持。ch5xx-hal 生成工程**仅支持内嵌 vendor 模式**，其 `build.rs` 读取兄弟目录 `../ch5xx-data/data`，因此导出包同时包含 `vendor/ch5xx-hal` 与 `vendor/ch5xx-data`，纯 git rev 依赖会直接 panic。ch5xx 档使用 nightly 与 `build-std=["core"]`，需要 `rust-src`。legacy 档 blocking 用 stable，embassy 用 nightly。
 
 ## 截图
 
@@ -79,21 +79,16 @@ sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev
 
 Windows 使用系统 WebView2（Windows 10/11 通常已自带）与 Rust MSVC 工具链；macOS 使用系统自带 WKWebView，建议安装 Xcode Command Line Tools。
 
-## BLE EVT 对照测试矩阵（M18，已归档）
-
-`archive/m18-ble-shim/ble-evt-tests/` 含 22 个对照 WCH CH583 EVT 蓝牙例程的独立实现测试 bin（ch5xx-hal + `ch5xx-ble` shim，**已归档、不参与 CI**）：Peripheral 五特征族、HID×4、心率/骑行/跑步传感器、SpeedTest×2、BLE_UART（BLE 回环）、Broadcaster/Observer、Central/CentPeri/MultiCentral/MultiCentPeri、周期广播×2、OTA（只读 INFO、**不写 flash**）、IoCHub。规格来源 `docs/m18-evt-specs.md`（事实参数表，不含 WCH 源码表达）；判据与偏离见 `docs/M18_BLE_EVT_CONTRACT.md`。
-
-```bash
-cd archive/m18-ble-shim/ble-evt-tests && cargo build --release --bins   # 归档参考：nightly + rust-src（build-std=core）
-# 烧录（绝对路径）：pkexec openocd -f wch-riscv.cfg -c "program <abs elf> verify reset exit"
-# 宿主判据：/tmp/m18-ble-host/run_case.sh <case> --name ... --notify uuid:period_ms:count
-```
-
-M18 的原始对照与许可评估见 [M18 spike](docs/m18-cleanroom-spike.md)。
-
 ## CH582M BLE 外设接入（M19）
 
-在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检会检查 80 MHz 系统时钟、外部 32.768 kHz 晶振、静态随机地址及 UART1／PA9 占用。原目录切换 BLE 时，如入口需调整，先按提示迁移 `src/main.rs` 再重新生成。[M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)
+在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设后，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检要求 80 MHz 系统时钟与外部 32.768 kHz 晶振，并检查 UART1 和 PA9 是否被占用。设备使用静态随机地址，自定义地址会校验格式，缺省使用固定测试地址并在生成物中标注。配对与绑定不在默认导出范围。导出包内嵌 wchble、trouble-host 与 host-macros 源码，依赖缓存齐备时可离线构建。验收范围与默认配置评估见 [M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)。
+
+**旧工程兼容与目录迁移**
+
+- 旧工程导入或保存时会移除 BLE backend 字段，因为产品只保留 wchble 与 Trouble 一套栈。其余 BLE 参数照常保留，历史 broadcaster 与 observer 角色参数仍可编辑，但导出仅支持 peripheral。
+- BLE 只随 ch5xx-hal 导出。legacy ch58x-hal 的普通 blocking 与 embassy 生成继续支持，启用 BLE 时导出会被预检拒绝。
+- `src/main.rs` 属于用户代码区，永远不会被覆盖。旧入口（例如 `generated::ble::run`）需要先迁移，请按提示用当前配置另导出含入口骨架的 ZIP，参考其中的 `src/main.rs` 调整现有入口并保留应用代码，再重新生成到原目录。
+- 重新导出时工具会检查目标目录最终生效的 `Cargo.toml`，发现已取消的旧 BLE 栈依赖或功能开关时会阻止导出，并提示手动移除、在冲突决议中显式选择覆盖，或另导出 ZIP 到新目录。工具不会自动删除用户手写的 Cargo 内容，旧 vendor 产物也不会自动清理，另导出新 ZIP 即可得到只含当前依赖的干净工程。
 
 [wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 提供 CH582M LE 1M 射频基础。连接验收使用 `wchble` 的 CH582M 示例。`ble-native/` 已退役，原有实机与许可记录见 [历史基线](docs/m19-native-ble-baseline.md)。
 

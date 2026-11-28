@@ -64,7 +64,7 @@ import v307peripherals from '../../data/devices/ch32v307vct6/peripherals.json'
 import v307interrupts from '../../data/devices/ch32v307vct6/interrupts.json'
 import v307dma from '../../data/devices/ch32v307vct6/dma.json'
 
-// CH582M（QFN48）：BLE5.3，HAL 后端为 ch58x-hal（M11 接入；M12/M13 BLE 协议栈生成 + 实机射频闭环）
+// CH582M（QFN48）：BLE5.3，默认 HAL 后端 ch5xx-hal（BLE 走 wchble + Trouble），ch58x-hal 为 legacy
 import ch582chip from '../../data/devices/ch582m/chip.json'
 import ch582remap from '../../data/devices/ch582m/remap.json'
 import ch582exti from '../../data/devices/ch582m/exti.json'

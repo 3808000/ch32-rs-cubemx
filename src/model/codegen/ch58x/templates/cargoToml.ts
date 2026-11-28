@@ -15,26 +15,16 @@ harness = false
 [dependencies]
 <% if (vendorHal) { -%>
 # 完整 ch58x-hal 源码由导出层内嵌到 vendor/ch58x-hal，便于直接查阅/跳转
-# default-features=false + <%- ble ? 'embassy/ble：gpio.rs 无条件使用 embassy_sync（src/gpio.rs:14）；' + 'ble feature 额外链接 vendor/LIBCH58xBLE.a（build.rs:9-11）' : 'embassy：gpio.rs 无条件使用 embassy_sync（src/gpio.rs:14），且不启用 BLE' %>
-ch58x-hal = { path = "vendor/ch58x-hal", default-features = false, features = <%- halFeatures %> }
+# default-features=false + embassy：gpio.rs 无条件使用 embassy_sync（src/gpio.rs:14）；不启用官方 BLE 库
+ch58x-hal = { path = "vendor/ch58x-hal", default-features = false, features = ["embassy"] }
 <% } else { -%>
 # ch58x-hal 未发布 crates.io：git 依赖并锁定 rev（升级 rev 前须重新核对 API）
-ch58x-hal = { git = "<%- halGit %>", rev = "<%- halRev %>", default-features = false, features = <%- halFeatures %> }
+ch58x-hal = { git = "<%- halGit %>", rev = "<%- halRev %>", default-features = false, features = ["embassy"] }
 <% } -%>
 # ch58x-hal 不 re-export entry：qingke-rt 必须是直接依赖（禁止 0.8.x，与本 HAL 的 qingke 0.5 代不匹配）
 qingke-rt = { version = "0.5.0", features = ["highcode"] }
 panic-halt = "0.2.0"
-<% if (ble) { -%>
-# BLE busy-poll 档（M13）：不用 embassy-executor / embassy-time（stable 工具链即可，无 nightly feature）。
-# 事件 try-poll 用 Subscriber::try_next_message_pure（embassy-sync 0.6.2，须与 HAL 的版本一致）；
-# 共享状态用 static mut + critical_section（qingke 的 critical-section-impl 由 HAL 启用）。
-embassy-sync = "0.6.2"
-critical-section = "1.2"
-# 链接修复（同 blocking 档）：HAL 非可选依赖 embassy-time-queue-utils 默认 integrated queue，
-# 引用 embassy_executor::raw::wake_task → 需要应用提供 __pender；BLE busy-poll 无 executor 提供该符号，
-# 显式启用 generic-queue（cargo feature 统一）改走通用 waker 队列。
-embassy-time-queue-utils = { version = "0.1.0", features = ["generic-queue-8"] }
-<% } else if (embassy) { -%>
+<% if (embassy) { -%>
 embassy-executor = { version = "0.7.0", features = ["nightly", "arch-riscv32", "executor-thread"] }
 embassy-time = "0.4.0"
 <% } else { -%>

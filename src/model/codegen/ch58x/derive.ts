@@ -29,9 +29,6 @@ export interface ClockPlan {
   /** 非预设 PLL 的 VCO 分频（480MHz ÷ div） */
   div?: number
   sysclkMhz: number
-  /** BLE 档 32K 域走 LSE（M14：ble.clock32k 缺省 lse → config.clock.enable_lse()；
-   * 与 stack_init SelRTCClock=0 一致；实机连接建立已验证。lsi 选项不追加） */
-  enableLse?: boolean
 }
 
 /** ch58x-hal 只实现 SPI0（CH583 的 SPI1 未在 HAL 中启用）。 */
@@ -181,27 +178,13 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
   return out
 }
 
-// ---------- BLE 生成期校验（M12，契约 D2/D3/D5/D7） ----------
-//
-// B2 的 bleRules 是冲突链的第一道闸；这里是 codegen 侧的纵深防御（按 code 去重，
-// 规则已报过的不重复报），保证即使规则链未注册也不会生成非法 BLE 工程。
-
-// ---------- BLE 生成期校验已归档（见 archive/m18-ble-shim）：BLE 请求在 index.ts 直接报错 ----------
-
 // ---------- 警告（不阻止导出；供 README / HTML 报告展示） ----------
 //
 // 注意：CodegenResult.errors 的任何条目都会阻止导出（services/projectExport 按 length 判定），
 // 因此 warning 级提示不放进 errors（verify-build 默认 debugPrint:true，绝不能阻断构建），
 // 而是通过本函数交给 README/报告做诚实标注。
 
-/** featureWarnings 的上下文：usages/logSerial 仅在 BLE 工程里有意义（可选，保持旧调用兼容）。 */
-export interface FeatureWarningContext {
-  usages?: PeripheralUsage[]
-  /** BLE 日志串口是否可用（bleLogSerialAvailable）；undefined=不评估 */
-  logSerial?: boolean
-}
-
-export function featureWarnings(config: ProjectConfig, _ctx: FeatureWarningContext = {}): Conflict[] {
+export function featureWarnings(config: ProjectConfig): Conflict[] {
   const out: Conflict[] = []
   if (config.features?.debugPrint) {
     out.push({

@@ -19,10 +19,7 @@ export function renderSkeletonFiles(
   }
 
   const packageName = sanitizePackageName(config.projectName)
-  // D8：BLE 档 HAL features 恒为 ["embassy", "ble"]（ble 必须与 embassy 同开，src/ble/mod.rs:5-6）；
-  // 非 BLE 档保持 ["embassy"]（M11 行为逐字不变）。
-  const ble = config.features?.ble ?? false
-  const halFeatures = ble ? '["embassy", "ble"]' : '["embassy"]'
+  // HAL features 恒为 ["embassy"]（gpio.rs 无条件使用 embassy_sync）；官方 BLE 支持已移除，无 ble feature。
   const files: GeneratedFile[] = [
     {
       path: 'Cargo.toml',
@@ -32,8 +29,6 @@ export function renderSkeletonFiles(
         halGit: CH58X_HAL_GIT,
         halRev: CH58X_HAL_REV,
         embassy,
-        ble,
-        halFeatures,
       }),
     },
     {

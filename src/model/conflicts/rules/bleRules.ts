@@ -1,5 +1,8 @@
-// BLE 协议栈规则（M12，契约 D2/D3/D7）：运行时耦合 / LSE 引脚 / ADC 抢占 / 设备名长度 / MAC 格式。
+// BLE 协议栈规则（M12，契约 D3/D7；M19.5 唯一栈 wchble + Trouble）：
+// 设备能力 / LSE 引脚 / 设备名长度 / MAC 格式 / 数据声明的角色与资源。
 // 纯函数：只在 features.ble 开启时输出；未启用时零冲突（数据驱动，不做芯片名分支）。
+// 注：BLE 不再强绑 embassy（wchble 生成用协作轮询）；HAL 后端阻塞由 legacy 生成器负责，
+// 本规则不重复拦截（历史 cube.json 缺 halBackend 按 legacy 解析，避免双重报错）。
 import { DEFAULT_BLE_CONFIG, type BleConfig } from '@/model/types/project'
 import { defaultClock, matchPreset } from '@/model/clock'
 import type { ConflictContext } from './context'
@@ -85,84 +88,64 @@ export function runBleRules(ctx: ConflictContext): void {
   const ble = config.ble ?? DEFAULT_BLE_CONFIG
   const cap = data.peripherals.ble
 
-  // ---- M19：数据声明的实例能力与资源 ----
-  if (cap) {
-    if (!cap.roles.includes(ble.role)) {
-      push({
-        code: 'BLE_ROLE_UNSUPPORTED',
-        level: 'error',
-        message: `${data.chip.chip} 的 BLE 后端不支持角色「${ble.role}」（可用：${cap.roles.join('、')}）`,
-      })
-    }
-    const disabledIrqs = (config.interrupts ?? [])
-      .filter((i) => cap.interrupts.includes(i.irq) && !i.enabled)
-      .map((i) => i.irq)
-    if (disabledIrqs.length > 0) {
-      push({
-        code: 'BLE_IRQ_DISABLED',
-        level: 'error',
-        message: `BLE 依赖 ${disabledIrqs.join('、')} 中断，但 NVIC 配置已将其禁用；请恢复中断或关闭 BLE`,
-      })
-    }
-    // M19 归档裁决（2026-11-26）：WCH blob shim 已归档，wchble 生成后端尚未接通，
-    // 因此当前没有任何可导出的 BLE 后端——BLE 工程一律阻塞导出，绝不静默回退。
-    if (!cap.backends.some((b) => b.exportable)) {
-      const wanted = ble.backend ? `「${ble.backend}」` : ''
-      push({
-        code: 'BLE_BACKEND_UNSUPPORTED',
-        level: 'error',
-        message: `器件数据中没有可导出的 BLE 后端${wanted}；WCH blob shim 已归档，请检查 peripherals.json 的 ble.backends`,
-      })
-    } else if (ble.backend) {
-      const backend = cap.backends.find((b) => b.id === ble.backend)
-      if (!backend || !backend.exportable) {
-        push({
-          code: 'BLE_BACKEND_UNSUPPORTED',
-          level: 'error',
-          message: `BLE 后端「${ble.backend}」当前不可导出（${backend?.notes ?? '未在器件数据中声明'}）；请选择可导出的后端`,
-        })
-      }
-    }
-    if (cap.requires?.lse && ble.clock32k === 'lsi') {
-      push({
-        code: 'BLE_CLOCK_UNSUPPORTED',
-        level: 'error',
-        peripheral: cap.instance,
-        message: 'wchble 导出要求外部 32.768 kHz 晶振，请将 BLE 32K 时钟源设为 LSE',
-      })
-    }
-    const clock = config.clock ?? defaultClock(data.clock)
-    if (cap.clockPreset && matchPreset(data.clock, clock)?.id !== cap.clockPreset) {
-      const required = data.clock.presets.find((preset) => preset.id === cap.clockPreset)?.label
-      push({
-        code: 'BLE_SYSCLK_UNSUPPORTED',
-        level: 'error',
-        message: `wchble 导出要求系统时钟预设 ${required ?? cap.clockPreset}，请在时钟树应用该预设`,
-      })
-    }
-    if (cap.console) {
-      const { pin, peripheral } = cap.console
-      const busy = pins.filter((assignment) =>
-        assignment.pin === pin || assignment.function?.startsWith(`${peripheral}_`),
-      )
-      if (busy.length > 0 || config.peripherals?.[peripheral]?.enabled) {
-        push({
-          code: 'BLE_CONSOLE_IN_USE',
-          level: 'error',
-          ...(busy.length > 0 ? { pins: busy.map((assignment) => assignment.pin) } : { peripheral }),
-          message: `BLE 诊断控制台占用 ${peripheral} 和 ${pin}，请释放冲突资源后导出`,
-        })
-      }
-    }
+  // ---- M19.5：设备不支持 BLE（未声明 ble 能力）→ 明确阻塞，绝不静默回退 ----
+  if (!cap) {
+    push({
+      code: 'BLE_BACKEND_UNSUPPORTED',
+      level: 'error',
+      message: `${data.chip.chip} 未声明 BLE 能力（peripherals.json 无 ble 节），不能启用 BLE；请选用支持 BLE 的器件`,
+    })
+    return
   }
 
-  // ---- D2 运行时耦合：ble ⇒ embassy（生成期兜底；导入不一致的工程会报错） ----
-  if (!config.features.embassy) {
+  // ---- M19：数据声明的实例能力与资源 ----
+  if (!cap.roles.includes(ble.role)) {
     push({
-      code: 'BLE_REQUIRES_EMBASSY',
+      code: 'BLE_ROLE_UNSUPPORTED',
       level: 'error',
-      message: 'BLE 协议栈依赖 embassy 运行时（features.ble 必须同时开启 features.embassy）',
+      message: `${data.chip.chip} 的 BLE 后端不支持角色「${ble.role}」（可用：${cap.roles.join('、')}）`,
     })
+  }
+  const disabledIrqs = (config.interrupts ?? [])
+    .filter((i) => cap.interrupts.includes(i.irq) && !i.enabled)
+    .map((i) => i.irq)
+  if (disabledIrqs.length > 0) {
+    push({
+      code: 'BLE_IRQ_DISABLED',
+      level: 'error',
+      message: `BLE 依赖 ${disabledIrqs.join('、')} 中断，但 NVIC 配置已将其禁用；请恢复中断或关闭 BLE`,
+    })
+  }
+  if (cap.requires?.lse && ble.clock32k === 'lsi') {
+    push({
+      code: 'BLE_CLOCK_UNSUPPORTED',
+      level: 'error',
+      peripheral: cap.instance,
+      message: 'wchble 导出要求外部 32.768 kHz 晶振，请将 BLE 32K 时钟源设为 LSE',
+    })
+  }
+  const clock = config.clock ?? defaultClock(data.clock)
+  if (cap.clockPreset && matchPreset(data.clock, clock)?.id !== cap.clockPreset) {
+    const required = data.clock.presets.find((preset) => preset.id === cap.clockPreset)?.label
+    push({
+      code: 'BLE_SYSCLK_UNSUPPORTED',
+      level: 'error',
+      message: `wchble 导出要求系统时钟预设 ${required ?? cap.clockPreset}，请在时钟树应用该预设`,
+    })
+  }
+  if (cap.console) {
+    const { pin, peripheral } = cap.console
+    const busy = pins.filter((assignment) =>
+      assignment.pin === pin || assignment.function?.startsWith(`${peripheral}_`),
+    )
+    if (busy.length > 0 || config.peripherals?.[peripheral]?.enabled) {
+      push({
+        code: 'BLE_CONSOLE_IN_USE',
+        level: 'error',
+        ...(busy.length > 0 ? { pins: busy.map((assignment) => assignment.pin) } : { peripheral }),
+        message: `BLE 诊断控制台占用 ${peripheral} 和 ${pin}，请释放冲突资源后导出`,
+      })
+    }
   }
 
   // ---- D3 LSE 引脚：BLE 强制 SelRTCClock=LSE（mod.rs 硬编码），PA10/PA11 不可再分配 ----

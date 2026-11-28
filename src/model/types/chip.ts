@@ -166,17 +166,11 @@ export interface PeripheralsData {
   ble?: BleCapability
 }
 
-/** BLE 生成后端：同一份 BleConfig 可落到不同协议栈实现。 */
-export interface BleBackendSpec {
-  /** 稳定标识（shim = 现有 WCH blob 封装；wchble = Controller+Trouble） */
-  id: string
-  label: string
-  /** 当前生成器是否已能导出该后端（false = 接入中，仅展示/预览） */
-  exportable: boolean
-  notes?: string
-}
-
-/** M19：数据驱动的 BLE 外设实例与资源声明。 */
+/**
+ * M19.5：数据驱动的 BLE 外设实例与资源声明。
+ * ble 能力存在即表示具备 wchble + Trouble 接入（唯一协议栈，无后端列表）；
+ * 导出依赖芯片默认 HAL 后端（chip.halBackend，如 ch5xx-hal），legacy 后端不支持 BLE。
+ */
 export interface BleCapability {
   /** 外设实例 id（Peripherals 列表/工作区使用），如 "BLE" */
   instance: string
@@ -184,15 +178,14 @@ export interface BleCapability {
   category?: string
   /** 支持的 GAP 角色（与 BleConfig.role 枚举一致） */
   roles: string[]
-  backends: BleBackendSpec[]
   /** 占用的中断（如 BLEB/BLEL），用于冲突与资源展示 */
   interrupts: string[]
   /** 占用的 LLE 计时器（如 TMR0/TMR1/TMR2） */
   timers?: string[]
   /** 占用的 DMA/内存资源说明 */
   dma?: string[]
-  /** 运行前置条件 */
-  requires?: { lse?: boolean; embassy?: boolean }
+  /** 运行前置条件（wchble 导出要求外部 32.768kHz 晶振） */
+  requires?: { lse?: boolean }
   /** 已验证的系统时钟预设与板级诊断串口。 */
   clockPreset?: string
   console?: { peripheral: string; pin: string }

@@ -17,7 +17,7 @@ export const CH58X_VSCODE_SETTINGS_TPL = `{
 //
 // 硬前提（诚实标注，2026-11-18 实测）：芯片侧 CFG_DEBUG_EN 必须已开启（ISP/BOOT 两线调试），
 // 否则 OpenOCD attach 报 "WCH-Link failed to connect with riscv chip"；开启需 WCHISPTool（Linux 下需
-// 用户明确授权的 wchisp config 写操作）。BLE 生成/编译不依赖该开关。
+// 用户明确授权的 wchisp config 写操作）。代码生成/编译不依赖该开关。
 // ---------------------------------------------------------------------------
 
 /** MRS OpenOCD 启动器名（setup 中软链到 ~/.local/bin/openocd-wch）。 */

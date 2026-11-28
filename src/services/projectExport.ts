@@ -373,6 +373,163 @@ async function inspectPrepared(
 // 只替换 `# >>> ch32-cubemx generated >>>` … `# <<<` 区间，保留用户写在标记区外的内容。
 // 纯函数由 services/tomlMerge.ts（M1.6）提供，无标记区时保守返回原文件。
 import { mergeCargoToml } from '@/services/tomlMerge'
+import { CH58X_HAL_GIT } from '@/model/codegen/halRev'
+
+// ---------- 旧 BLE 栈 Cargo 拦截（M19 收尾） ----------
+// 官方 ch58x-hal BLE（LIBCH58xBLE.a）与自研 ch5xx-ble shim 支持已取消（archive/m18-ble-shim）。
+// 旧目录重新导出时，Cargo.toml 的标记区合并/跳过可能把旧栈依赖留在有效文件里：
+// 只检查「计划执行后的有效 Cargo.toml」，只识别已知旧栈依赖/feature，不扫描用户 Rust 代码，
+// 也不自动删除用户手写内容——命中即阻止并给出迁移指引；本轮显式覆盖/正确合并后自然放行。
+// 实现是轻量行扫描（非完整 TOML 解析）：依赖表限定 + 引号感知去注释 + 花括号配平收集跨行值。
+
+function countChar(text: string, ch: string): number {
+  return text.split(ch).length - 1
+}
+
+/** 去掉 TOML 行尾注释（引号内的 # 不算注释；支持 \" 转义）。多行字符串不在覆盖范围。 */
+function stripTomlComment(line: string): string {
+  let quote: string | null = null
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (quote !== null) {
+      if (quote === '"' && c === '\\') i++
+      else if (c === quote) quote = null
+    } else if (c === '"' || c === "'") {
+      quote = c
+    } else if (c === '#') {
+      return line.slice(0, i)
+    }
+  }
+  return line
+}
+
+/** 依赖表识别：[dependencies] / dev-/build- / target.<cfg>. / workspace. 前缀；
+ *  返回子表名（裸依赖表返回 ''）；非依赖表（如 [features]/[package]）返回 null。 */
+function depSubtable(section: string): string | null {
+  const m = /^(?:workspace\.|target\..+\.)?(?:dev-|build-)?dependencies(?:\.(.+))?$/.exec(section)
+  if (!m) return null
+  return m[1] ? m[1].replace(/^["']|["']$/g, '') : ''
+}
+
+/** 官方 ch58x-hal git 源（允许 .git 后缀有无）；锁定上游 default = ["ble", "embassy"]。 */
+const OFFICIAL_CH58X_GIT_RE = new RegExp(
+  `\\bgit\\s*=\\s*["']${CH58X_HAL_GIT.replace(/\.git$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.git)?["']`,
+)
+
+/** 读包内 Cargo.toml 的 [features] default 数组是否含 "ble"（多行数组收集到 ]；读不到/无 default 视为 false）。 */
+function defaultFeaturesHaveBle(packageCargo: string): boolean {
+  const lines = packageCargo.split(/\r?\n/).map(stripTomlComment)
+  let section = ''
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (line === '') continue
+    const sec = /^\[([^\]]+)\]/.exec(line)
+    if (sec) {
+      section = sec[1].trim()
+      continue
+    }
+    if (section !== 'features') continue
+    const kv = /^default\s*=\s*(.*)$/.exec(line)
+    if (!kv) continue
+    let value = kv[1]
+    let j = i
+    while (!value.includes(']') && j + 1 < lines.length) {
+      j++
+      value += '\n' + lines[j]
+    }
+    const arr = /\[([^\]]*)\]/.exec(value)
+    return arr !== null && /["']ble["']/.test(arr[1])
+  }
+  return false
+}
+
+/**
+ * 识别有效 Cargo.toml 中的已知旧 BLE 栈依赖/feature；返回命中描述（null = 干净）。
+ * 只识别两类：ch5xx-ble 依赖（自研 shim，含 package 别名）与 ch58x-hal 的 "ble" feature
+ * （官方 blob；含 package 别名、target 依赖与 [features] 的 "<dep>/ble" 转发）。
+ * 另拦截未声明 default-features=false 的 ch58x-hal 默认启用：官方 git 源直接命中；
+ * path 依赖经 readPackageCargo 读磁盘/本轮实际包内 Cargo.toml，default 确实含 "ble" 才命中
+ * （已净化 vendor 的 default 不含 ble，不误判；读不到包时保守放行）。
+ * 只在依赖表内匹配依赖键；[features] 下同名普通 feature 与注释中的 "ble" 不命中。
+ * ch58x-hal 普通 blocking/embassy（default-features=false 且无 "ble" feature）不受影响。
+ */
+function findLegacyBleStack(
+  cargoText: string,
+  readPackageCargo?: (relPath: string) => string | null,
+): string | null {
+  const lines = cargoText.split(/\r?\n/).map(stripTomlComment)
+  let section = ''
+  // 解析为 ch58x-hal 的依赖名（含别名），供 [features] 转发判定（转发可能写在依赖声明之前）
+  const halDepNames = new Set<string>()
+  const forwarded: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (line === '') continue
+    const sec = /^\[([^\]]+)\]/.exec(line)
+    if (sec) {
+      section = sec[1].trim()
+      if (depSubtable(section) === 'ch5xx-ble') return 'ch5xx-ble 依赖'
+      continue
+    }
+    if (section === 'features') {
+      // 已知转发："<dep>/ble" / "<dep>?/ble"（dep 须解析为 ch58x-hal，见循环后判定）
+      for (const m of line.matchAll(/["']([^"']+)["']/g)) {
+        const fwd = /^(.+?)\??\/ble$/.exec(m[1])
+        if (fwd) forwarded.push(fwd[1])
+      }
+      continue
+    }
+    const sub = depSubtable(section)
+    if (sub === null) continue
+    let name: string
+    let value: string
+    if (sub !== '') {
+      // [dependencies.<name>] 段形式：收集到下一节
+      name = sub
+      value = ''
+      let j = i
+      while (j < lines.length && !/^\s*\[/.test(lines[j])) {
+        value += lines[j] + '\n'
+        j++
+      }
+      i = j - 1
+    } else {
+      const kv = /^([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\s*=\s*(.*)$/.exec(line)
+      if (!kv) continue
+      name = kv[1].replace(/^["']|["']$/g, '')
+      value = kv[2]
+      // inline table 可跨行：按花括号配平收集（features 数组用 []，不含花括号）
+      let depth = countChar(value, '{') - countChar(value, '}')
+      let j = i
+      while (depth > 0 && j + 1 < lines.length) {
+        j++
+        value += '\n' + lines[j]
+        depth += countChar(lines[j], '{') - countChar(lines[j], '}')
+      }
+      i = j
+    }
+    // 别名：radio = { package = "ch58x-hal", … } → 按真实包名判定
+    const pkg = /\bpackage\s*=\s*["']([^"']+)["']/.exec(value)
+    const realName = pkg ? pkg[1] : name
+    if (realName === 'ch5xx-ble') return 'ch5xx-ble 依赖'
+    if (realName !== 'ch58x-hal') continue
+    halDepNames.add(name)
+    const features = /features\s*=\s*\[([^\]]*)\]/.exec(value)
+    if (features && /["']ble["']/.test(features[1])) return 'ch58x-hal 的 "ble" feature'
+    // 默认启用：cargo 的 features 与 default 叠加，未写 default-features=false 时上游默认含 ble
+    if (/\bdefault-features\s*=\s*false\b/.test(value)) continue
+    if (OFFICIAL_CH58X_GIT_RE.test(value)) return 'ch58x-hal 默认 features 含 "ble"（官方 git 源）'
+    const depPath = /\bpath\s*=\s*["']([^"']+)["']/.exec(value)
+    if (depPath && readPackageCargo) {
+      const packageCargo = readPackageCargo(`${depPath[1]}/Cargo.toml`)
+      if (packageCargo !== null && defaultFeaturesHaveBle(packageCargo)) {
+        return 'ch58x-hal 默认 features 含 "ble"（旧 vendor 包）'
+      }
+    }
+  }
+  if (forwarded.some((n) => halDepNames.has(n))) return 'ch58x-hal 的 "ble" feature（feature 转发）'
+  return null
+}
 
 // ---------- plan 执行 ----------
 
@@ -522,6 +679,28 @@ export async function planFolderExecution(
     writes.push({ path, data: dataToWrite })
     finalData.set(path, { group, data: dataToWrite })
     written++
+  }
+
+  // ---------- 旧 BLE 栈拦截 ----------
+  // 以计划执行后的有效 Cargo.toml 为准（合并/跳过/覆盖后的最终内容；本次未生成时看磁盘残留）。
+  // 放在写盘操作计算完成之后、manifest 之前：命中即整体阻止，不落任何文件。
+  const effectiveCargo = finalData.get('Cargo.toml')?.data ?? diskByPath.get('Cargo.toml')
+  if (effectiveCargo !== undefined) {
+    // path 依赖的包内 Cargo.toml：优先本轮实际写入内容，其次磁盘现状（旧 vendor 实证）
+    const readPackageCargo = (relPath: string): string | null => {
+      const key = normalizeRelPath(relPath)
+      const data = finalData.get(key)?.data ?? diskByPath.get(key)
+      return data === undefined ? null : decodeText(data)
+    }
+    const legacy = findLegacyBleStack(decodeText(effectiveCargo), readPackageCargo)
+    if (legacy !== null) {
+      throw new ExportBlockedError(
+        `目标目录的 Cargo.toml 仍包含已取消的旧 BLE 栈（${legacy}）。` +
+        'BLE 现在只随 ch5xx-hal 导出 wchble + Trouble（旧路径已归档于 archive/m18-ble-shim）。' +
+        '请手动移除该依赖/feature，或在冲突决议中对 Cargo.toml 选择「覆盖」后重新导出；' +
+        '也可先导出 ZIP 到新目录完成迁移。工具不会自动删除你手写的 Cargo 内容。',
+      )
+    }
   }
 
   // ---------- 下一份 manifest ----------

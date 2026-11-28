@@ -43,8 +43,8 @@ interface ProjectState {
   interrupts: InterruptConfig[] // M3 NVIC/PFIC
   dma: DmaConfig[] // M3 DMA 通道分配
   conflictPolicy: ConflictPolicy // M8 类别级冲突策略（缺省 safe 安全网）
-  features: { embassy: boolean; debugPrint: boolean; ble: boolean } // M12：ble 开关与 embassy 互锁
-  /** BLE 协议栈配置（M12）：数据驱动保存，任意芯片均保留；仅 ch58x 后端生成。 */
+  features: { embassy: boolean; debugPrint: boolean; ble: boolean } // M19.5：ble 与 embassy 独立（wchble 用协作轮询）
+  /** BLE 协议栈配置（M12）：数据驱动保存，任意芯片均保留；唯一栈 wchble + Trouble。 */
   ble: BleConfig
   halRev: string
   selectedPin: string | null
@@ -358,8 +358,24 @@ export const useProjectStore = defineStore('project', {
 
     setFeatures(f: Partial<{ embassy: boolean; debugPrint: boolean; ble: boolean }>) {
       const next = { ...this.features, ...f }
-      // D2 运行时互锁：BLE 协议栈使用 embassy_sync/异步执行器，开启 BLE 必须 embassy 运行时
-      if (next.ble) next.embassy = true
+      // M19.5：BLE 不再强绑 embassy（wchble 生成用协作轮询），运行时偏好独立保留。
+      // 新开守卫：无 BLE 能力的芯片一律拒绝；有能力的芯片在 legacy HAL 下可关不可新开，
+      // 不自动切换 HAL 后端。旧导入（loadConfig）不受此限：启用位保留，预检由规则报错。
+      // HAL 侧导出阻塞由 legacy 生成器负责，此处仅拦 UI/交互层的新开动作。
+      if (f.ble && !this.features.ble) {
+        const chipData = this.deviceData.chip
+        if (!this.deviceData.peripherals.ble) {
+          this.notify(`${chipData.chip} 不支持 BLE（未声明 BLE 能力），无法启用`, 'warning')
+          return
+        }
+        if (this.effectiveHalBackend !== chipData.halBackend) {
+          this.notify(
+            `BLE 仅支持 ${chipData.halBackend ?? '芯片默认'} 后端（wchble + Trouble）；请先在 Project settings → Runtime 切换 HAL 后端再启用 BLE（不会自动切换）`,
+            'warning',
+          )
+          return
+        }
+      }
       if (f.ble && !this.features.ble && !this.clock) {
         const { clock, peripherals } = this.deviceData
         const preset = clock.presets.find((item) => item.id === peripherals.ble?.clockPreset)
@@ -421,8 +437,12 @@ export const useProjectStore = defineStore('project', {
       this.dma = Array.isArray(cfg.dma) ? cfg.dma : []
       this.conflictPolicy = cfg.conflictPolicy ?? { mode: 'safe' }
       this.features = { embassy: false, debugPrint: true, ble: false, ...(cfg.features ?? {}) }
-      // BLE 配置：缺省/旧工程回退 DEFAULT_BLE_CONFIG；导入允许保持不一致（embassy 关闭）由规则报错兜底
-      this.ble = cfg.ble ? { ...DEFAULT_BLE_CONFIG, ...cfg.ble } : { ...DEFAULT_BLE_CONFIG }
+      // BLE 配置：缺省/旧工程回退 DEFAULT_BLE_CONFIG；运行时偏好（embassy）原样保留。
+      // M19.5：弃用的 ble.backend（wchble/shim/自研等任意值）一律忽略（本地恢复不走
+      // parseProjectFile，需在此剥离），其余 BLE 参数与启用位保持，重新保存不输出 backend。
+      const bleIn = cfg.ble ? { ...DEFAULT_BLE_CONFIG, ...cfg.ble } : { ...DEFAULT_BLE_CONFIG }
+      delete (bleIn as { backend?: unknown }).backend
+      this.ble = bleIn
       this.halRev = cfg.hal?.rev ?? HAL_REV
       // 旧工程缺 unlockedPins 时置空；运行时数据可能被手改，过滤掉非字符串
       this.unlocked = Array.isArray(cfg.unlockedPins)

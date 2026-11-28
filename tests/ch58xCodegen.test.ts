@@ -2,7 +2,8 @@
 // 契约：docs/CH58X_BACKEND_CONTRACT.md；HAL 签名基准 reference/ch58x-hal @ 611954e。
 // 覆盖：blocking/embassy 骨架、6 档预设、显式 PLL(div)、非 PLL 源 error、PB17 拦截、
 //       开漏 error、debugPrint warning、UART/SPI/I2C/ADC 初始化逐字、NSS 软件 CS、
-//       txonly/rxonly、vendor/git 切换、fileGroup、cube.json 回读、selection 开关。
+//       txonly/rxonly、vendor/git 切换、fileGroup、cube.json 回读、selection 开关、
+//       BLE 导出拒绝（官方/自研 BLE 栈支持已取消，BLE 只走 ch5xx-hal 的 wchble 接口）。
 import { describe, expect, it } from 'vitest'
 import type { CodegenResult, CodegenSelection, DeviceData, PinAssignment, PinMode, ProjectConfig } from '@/model/types'
 import { DEFAULT_SELECTION } from '@/model/types'
@@ -109,9 +110,11 @@ describe('ch58x 后端分流与骨架', () => {
     expect(c).toContain('opt-level = "z"')
     expect(c).toContain('[profile.release-debug]')
     expect(c).toContain('inherits = "release"')
-    // BLE 本期不生成
+    // 官方 BLE 支持已移除：无 ble feature，无 BLE 库链接，无 BLE busy-poll 直接依赖
     expect(c).not.toContain('"ble"')
     expect(c).not.toContain('LIBCH58xBLE')
+    expect(c).not.toContain('embassy-sync =')
+    expect(c).not.toContain('critical-section =')
   })
 
   it('blocking：main.rs 用 #[qingke_rt::entry]（stable，无 feature 属性）', () => {
@@ -661,10 +664,11 @@ describe('README 诚实标注（§6）', () => {
     expect(readme()).toContain('DO NOT USE in production')
   })
 
-  it('非 BLE 工程 README：BLE 未生成 + wchisp 备用 + MRS 调试链（M12 起含 launch.json）', () => {
+  it('非 BLE 工程 README：BLE 迁移指引 + wchisp 备用 + MRS 调试链（M12 起含 launch.json）', () => {
     const c = readme()
-    expect(c).toContain('不生成 BLE 代码')
+    expect(c).toContain('BLE 导出请使用 ch5xx-hal')
     expect(c).toContain('LIBCH58xBLE')
+    expect(c).toContain('wchble')
     expect(c).toContain('wchisp flash target/riscv32imc-unknown-none-elf/release/ch582-demo')
     expect(c).toContain('MRS')
     expect(c).toContain('launch.json')
@@ -684,6 +688,29 @@ describe('README 诚实标注（§6）', () => {
     expect(c).toContain('GPIO 异步等待')
     expect(c).toContain('embassy_time::Timer')
     expect(c).toContain('仍是纯阻塞 API')
+  })
+})
+
+describe('BLE 导出拒绝（只留 wchble 接口）', () => {
+  it('features.ble=true → BLE_BACKEND_UNSUPPORTED 明确报迁移（wchble/ch5xx-hal），零生成文件', () => {
+    const r = gen(baseConfig({ features: { embassy: false, debugPrint: false, ble: true } }))
+    expect(r.files).toEqual([])
+    const e = r.errors.find((x) => x.code === 'BLE_BACKEND_UNSUPPORTED')
+    expect(e?.level).toBe('error')
+    expect(e?.message).toContain('wchble')
+    expect(e?.message).toContain('ch5xx-hal')
+  })
+
+  it('普通 blocking/embassy 生成无旧 BLE 入口（Cargo/骨架断言复用上方已有用例）', () => {
+    for (const embassy of [false, true]) {
+      const r = gen(baseConfig({ features: { embassy, debugPrint: false } }))
+      expect(r.errors).toEqual([])
+      expect(r.files.some((f) => f.path === 'src/generated/ble.rs')).toBe(false)
+      expect(contentOf(r, 'src/generated/clock.rs')).not.toContain('enable_lse')
+      const main = contentOf(r, 'src/main.rs')
+      expect(main).not.toContain('csrs mstatus')
+      expect(main).not.toContain('generated::ble')
+    }
   })
 })
 

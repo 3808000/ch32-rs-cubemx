@@ -269,15 +269,36 @@ if (process.argv.includes('--clock-matrix')) {
   if (adcCases.length) console.log(`[verify] ADC 采样时钟：${adcCases.length} 档`)
 }
 
-// vendor 模式：把完整 HAL 源码复制进 vendor/<hal>（与浏览器导出一致）
+/** 解出 public/vendor/<zipName> 到 vendor/；ch58x 与 BLE ZIP 共用同一份路径校验。 */
+async function extractVendorZip(zipName: string, prefixes: string[], hint: string): Promise<void> {
+  const zipPath = path.join(root, 'public/vendor', zipName)
+  if (!fs.existsSync(zipPath)) {
+    console.error(`[verify] 缺少 ${zipPath}（先运行 npm run ${hint}）`)
+    process.exit(1)
+  }
+  const zip = await JSZip.loadAsync(fs.readFileSync(zipPath))
+  let n = 0
+  for (const entry of Object.values(zip.files).filter((f) => !f.dir)) {
+    const safe = !path.isAbsolute(entry.name) && !entry.name.split('/').includes('..')
+    if (!safe || !prefixes.some((prefix) => entry.name.startsWith(prefix))) {
+      console.error(`[verify] ZIP 条目越界：${entry.name}`)
+      process.exit(1)
+    }
+    const target = path.join(out, 'vendor', entry.name)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, await entry.async('nodebuffer'))
+    n++
+  }
+  console.log(`[verify] vendor/${zipName.replace('.zip', '')}：${n} 个文件 ← public/vendor/${zipName}`)
+}
+
+// vendor 模式：把 HAL 源码放进 vendor/<hal>（ch58x 与浏览器导出共用同一份 BLE-free ZIP）
 const cargoPath = path.join(out, 'Cargo.toml')
 if (isCh58x) {
-  if (fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch58x-hal"') && fs.existsSync(path.join(ch58xHalDir, 'Cargo.toml'))) {
-    fs.cpSync(ch58xHalDir, path.join(out, 'vendor/ch58x-hal'), {
-      recursive: true,
-      filter: (src) => !src.includes('/.git') && !src.includes('/target'),
-    })
-    console.log(`[verify] vendor/ch58x-hal ← ${ch58xHalDir}`)
+  const cargoText = fs.existsSync(cargoPath) ? fs.readFileSync(cargoPath, 'utf8') : ''
+  if (cargoText.includes('path = "vendor/ch58x-hal"')) {
+    // legacy 非 BLE HAL：只用 public/vendor/ch58x-hal.zip，不再复制含 BLE 的 reference。
+    await extractVendorZip('ch58x-hal.zip', ['ch58x-hal/'], 'vendor:hal58x')
   }
 } else if (isCh5xx) {
   const cargoText = fs.existsSync(cargoPath) ? fs.readFileSync(cargoPath, 'utf8') : ''
@@ -301,22 +322,8 @@ if (isCh58x) {
   // M19 19.4：BLE 工程内嵌 wchble + trouble-host。与浏览器导出共用 public/vendor/*.zip，
   // 保证 CLI 与 Web 产物逐字节同源（先 npm run vendor:ble）。
   if (cargoText.includes('path = "vendor/wchble"')) {
-    for (const zipName of ['wchble.zip', 'trouble-host.zip']) {
-      const zipPath = path.join(root, 'public/vendor', zipName)
-      if (!fs.existsSync(zipPath)) {
-        console.error(`[verify] 缺少 ${zipPath}（先运行 npm run vendor:ble）`)
-        process.exit(1)
-      }
-      const zip = await JSZip.loadAsync(fs.readFileSync(zipPath))
-      let n = 0
-      for (const entry of Object.values(zip.files).filter((f) => !f.dir)) {
-        const target = path.join(out, 'vendor', entry.name)
-        fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.writeFileSync(target, await entry.async('nodebuffer'))
-        n++
-      }
-      console.log(`[verify] vendor/${zipName.replace('.zip', '')}：${n} 个文件 ← public/vendor/${zipName}`)
-    }
+    await extractVendorZip('wchble.zip', ['wchble/'], 'vendor:ble')
+    await extractVendorZip('trouble-host.zip', ['trouble-host/', 'host-macros/'], 'vendor:ble')
   }
 } else if (halDir && fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch32-hal"')) {
   fs.cpSync(halDir, path.join(out, 'vendor/ch32-hal'), {
