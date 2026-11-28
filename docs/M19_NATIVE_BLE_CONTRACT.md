@@ -132,10 +132,10 @@
 
 | 项目 | 状态 | 方法与预期 | 证据留存 |
 |---|---|---|---|
-| 移动端至少一台 | Android 16 已复现 DHKey Check 失败，加密 GATT **待验** | 用系统蓝牙设置或通用 GATT 工具发起配对。验证设备与服务发现、61 B Write Request、13 B Write Command、通知、逐字节回读、取消订阅及断开重连。记录端侧自动升级安全级别的行为。 | 手机型号、系统版本、配对方式、对端记录、板端日志与镜像哈希 |
+| 移动端至少一台 | Android 16 修复候选通过 Secure Connections、4 B 加密写入和回读、RAM 绑定重连。61 B／13 B、通知及取消订阅**待验** | 用系统蓝牙设置或通用 GATT 工具发起配对。验证设备与服务发现、61 B Write Request、13 B Write Command、通知、逐字节回读、取消订阅及断开重连。记录端侧自动升级安全级别的行为。 | 手机型号、系统版本、配对方式、对端记录、板端日志与镜像哈希 |
 | 短监督时限完成配对 | 分步 ECDH 已在板端测时，420 ms 空口配对**待验** | 保持 420 ms 监督时限复跑 Secure Connections、RAM 绑定重连和加密 GATT。记录初始时限、更新事件、ECDH 用时及断链原因。 | 板端调试环、两路 2 MHz LLE 计数及对端记录 |
 | 真实掉电 | 已完成物理拔插对照，供电轨证据**待补** | 物理断开板卡供电，测量目标供电轨并检查调试口和 UART 反灌。记录断电时长，保留对端旧绑定后重新上电。 | 供电轨电压、断电时长及板端启动日志 |
-| 同一次供电内 RAM 绑定重连 | BlueZ 已有两种配对方式的通过记录。Legacy 复跑稳定性及移动端**待验** | 配对后断开并直接重连，确认板端报告带绑定的 `Encrypted` 事件。复测 MTU 64、CCCD、61 B/13 B 写入、通知、回读和取消订阅。 | 板端加密事件及对端 GATT 日志 |
+| 同一次供电内 RAM 绑定重连 | BlueZ 已有两种配对方式的通过记录。Android 修复候选已确认绑定重连后能读受保护值。Legacy 复跑稳定性和移动端完整 GATT **待验** | 配对后断开并直接重连，确认板端报告带绑定的 `Encrypted` 事件。复测 MTU 64、CCCD、61 B/13 B 写入、通知、回读和取消订阅。 | 板端加密事件及对端 GATT 日志 |
 | 掉电后旧 LTK 失效 | 复位和物理拔插对照均观察到 `0x06` | 真实掉电后用同一对端保留的旧绑定发起加密重连。确认板端拒绝旧 LTK、受保护 GATT 无法访问，并记录断链原因。 | 板端 LTK 请求结果、断链原因及对端访问结果 |
 | 板端熵 | **待验** | 现有三轮温度 ADC 数据证实了采样通路。评估板端随机来源的熵质量和启动健康检查，再验证配对镜像使用该来源。 | 熵评估、启动健康检查结果及随机来源配置 |
 | 原始固件恢复 | 每轮已执行 | 台架结束后用 wlink 回写原始 Flash 备份，通过 OpenOCD 校验并复位。 | 备份哈希、回写及校验输出 |
@@ -167,6 +167,17 @@
 - 用实际锁定的 `p256` 和 `primeorder` 0.14.0 构建了分步 P-256 标量乘法实验。8 组固定及边界输入、64 轮双向 ECDH 对照和不同批大小均与上游计算一致。实验实现可编译为 CH582M 目标的 `no_std` 库。
 - CH582M 的独立测时固件通过 7 组固定向量。80 MHz SysTick 经外部 32.768 kHz 校准，测得 79.988720 MHz。三轮分步乘法加仿射转换总耗时 732.775–732.813 ms，65 步中最长单步为 10.896 ms，独立建表最长 17.886 ms，仿射转换为 15.135 ms。上游单次 ECDH 为 797.720–797.723 ms。下一步将这些有界步骤接入 Trouble 并按射频窗口调度，随后验证 420 ms 空口配对。
 - 本轮板端实验结束后回写原有 448 KiB Flash，经 OpenOCD 校验后复位。CubeMX 1,501 项测试、器件校验、lint 与 CH582M BLE 导出构建通过。`wchble` 单连接紧凑配置通过 496 项宿主测试。
+
+### 19.5 Android 与 BlueZ 同镜像对照（2026-11-28）
+
+- CH582M 同一诊断镜像分别与 AX210／BlueZ、红米 Note 17 Pro（Android 16）连接。BlueZ 配对并绑定，通过 MTU 64、61 B Write Request、13 B Write Command、通知、逐字节回读、取消订阅，以及绑定重连后读取 9 B 受保护数据。诊断镜像使用台架随机种子，页对齐镜像 SHA-256 为 `5fe421dc0a23665440c9db0375d756b9aa0723e394798a1758d884761b0da549`。
+- Android 用 nRF Connect 触发配对，确认后断开。末次会话的连接间隔为 47.5 ms，初始及更新后的监督时限均为 5,000 ms。`CONNECT_IND` 的 `TxAdd` 指示对端使用可解析私有地址（RPA）。Trouble 在执行 `f5`／`f6` 时使用公共地址类型。板端收到 16 B 的 `Ea`，比较失败并报告 SMP `0x0B`。对照的 BlueZ 会话使用公共地址，链路类型与 Trouble 的输入一致，`Ea` 比较通过。[Bluetooth Core 安全管理器规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/security-manager-specification.html)
+- Android 结论采用最后一个连接的调试环事件。诊断镜像的累计字段会保留前一条连接的比较状态，不能单独用作会话证据。该轮资料已将排查范围收敛到从 HCI 连接事件到 SMP 输入的地址传递。
+- Trouble 宿主回归用公开 IRK／RPA 向量复现问题。已有绑定将连接的 RPA 解析到公共身份后，`connect_with_rpas` 保留了绑定身份，却丢失了 SMP 所用的连接地址。修复候选保留 HCI `Peer_Address` 中的随机 RPA，并优先使用 HCI 已提供的对端 RPA。回归在修复前失败，修复后通过。Trouble 109 项测试和 CH582M 候选构建通过。[Bluetooth Core HCI 连接完成事件](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host-controller-interface/host-controller-interface-functional-specification.html)
+- 红米 Note 17 Pro 连接修复候选后，初始间隔为 45 ms，监督时限保持 5,000 ms。板端记录 SMP 使用的对端地址类型与 `CONNECT_IND` 一致、`Ea` 匹配、`Eb` 发出、链路加密和带绑定的 Secure Connections `PairingComplete`。`FFE1` 初始值为空。使用 nRF Connect 向 `FFE2` 发出 4 B Write Request 后，用户确认从 `FFE1` 读回 `43554245`（`CUBE`）。页对齐镜像 SHA-256 为 `87d0d991c9330bcbf87bafb0d5fc1589d17ede86cbb8d6fbdcb4d5594f541a61`。
+- 同一次供电内，红米断开并重连后仍可读取该值，未再次弹出配对提示。板端记录了一次新的连接及携带 RAM 绑定的 `Encrypted` 事件，该连接没有再次执行 `PairingComplete`。Android 的长写入、无响应写入、通知及取消订阅仍待验收。
+- 独立的分步 P-256 任务通过 5 项宿主测试，覆盖计算等价性、预算边界、连接代次变化、无效点及工作区原地清零。调度夹具在模拟 45 ms 连接间隔中完成 67 段运算，预算不足时保留当前进度。任务在 CH582M 目标上占 1,148 B，输入校验预算仍待板端测量。下一步将任务接入 Trouble 并复测连接栈余量。420 ms 实机配对门禁仍开放。
+- 本轮保留独立的 Trouble 修复候选。板端回写原有 448 KiB Flash，通过 OpenOCD 校验后复位。CubeMX 的 1,501 项测试、lint、构建、器件校验与 CH582M BLE 导出构建均通过。
 
 ## 4. 代码落点与验收记录
 
