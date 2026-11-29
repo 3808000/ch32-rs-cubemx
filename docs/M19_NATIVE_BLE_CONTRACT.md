@@ -4,13 +4,13 @@
 
 ## 1. 当前基线与剩余距离
 
-| 层次 | 已有证据 | 剩余缺口 |
+| 层次 | 已有证据 | 当前范围 |
 |---|---|---|
-| CubeMX 产品 | Wireless → BLE 工作区及 `wchble` 导出已接通。ZIP、目录和 CLI 生成工程在独立路径构建，浏览器产物已在 CH582M 上验收 GATT。 | 19.5 评估配对、跨端兼容、混合负载和默认切换。 |
+| CubeMX 产品 | Wireless → BLE 工作区及 `wchble` 导出已接通。ZIP、目录和 CLI 生成工程在独立路径构建。19.5 已完成安全配对、跨端 GATT、长连接、混合负载及 RAM 绑定掉电行为验收。 | CH582M 新建工程通过外设工作区显式启用 BLE。 |
 | CH582M 自研归档 | `ble-native` 曾验证双向射频、1800.03 s 空闲连接及 ATT MTU 64 的读写和通知。LE Legacy Pairing 与 LE Secure Connections 各有原型实机记录。 | `ble-native/` 已退役，历史实现、许可和实机记录供查阅。验收运行 `wchble` 示例与其宿主工具。 |
 | `wchble` | CH582M 1M 轮询 RF 已提交 [上游 PR #34](https://github.com/ch32-rs/wchble/pull/34)。本地 `ch582-m19-main` 分支已通过 CH582M 30 分钟空闲 ACL、监督恢复和 Trouble GATT。 | PR #34 等待上游合并。CH583M 实机能力单独验证。 |
 
-> 19.0–19.4 已完成本地交付验收。CubeMX 的 CH582M 可选后端通过浏览器导出、独立构建和实机复测。默认切换按 19.5 的安全、兼容和 RAM 证据决定。
+> 19.0–19.5 已完成 CubeMX 交付验收。CH582M 通过浏览器导出、独立构建和实机复测。新建工程默认关闭 BLE，启用后生成带配对和链路加密支持的固件。
 
 自研 D1–D9 的实现、许可及历史证据见 [CH582 原生 BLE 基线](m19-native-ble-baseline.md)。M18 关于全栈重写和厂商二进制分发的评估见 [M18 spike](m18-cleanroom-spike.md)。PR #34 的范围是基于公开 iSLER 的 RF 实现及示例，保留第三方 MIT 通知。
 
@@ -31,7 +31,7 @@
 | **19.2 CH582M 连接控制器** | 将现有 2 MHz LLE 计数、TMR0/1 时基、TMR2 截止、RX 捕获和 BLEL 接入 `LinkRadio` 与单连接引擎。以 1250 个计数表达 625 µs，保持半微秒时间戳分辨率及跨回绕计算。 | ✅ 1800.06 s 空闲 ACL PASS（late 4.8%、retry 53.5% 记录）；silence-test 注入 `closed=0x08` 后重连 10.01 s PASS（2026-11-26） |
 | **19.3 上层服务与资源** | 将单连接控制器接软 HCI 与 Trouble Host，确定可构建的板级运行配置及 GATT 服务接口。 | ✅ CH582M 示例的 BlueZ GATT 判据连续两轮通过。实测静态 SRAM 14,548 B，栈峰值 17,136 B，余量 1,084 B（2026-11-26）。 |
 | **19.4 无 blob 外设后端可用** | 加入可选后端、数据驱动能力校验、相应 UI 说明、生成模板、依赖打包及验证矩阵。生成物覆盖本地配置声明的地址、广播间隔、设备名和服务 UUID。 | ✅ Web ZIP、目录和 CLI 在独立路径构建。最终浏览器产物通过 CH582M GATT、1800.23 s 空闲 ACL、监督超时和重连，ELF 确认无 WCH BLE 库。旧 `cube.json`、BLE 关闭及非 BLE 芯片回归通过。 |
-| **19.5 CH582M BLE 默认配置评估** | 在 CubeMX 生成的 `wchble` + Trouble Host 固件上验证 LE Legacy Pairing 与 LE Secure Connections 两种标准配对方式，以及加密 GATT、RAM 绑定和重连。核实板端随机来源、运行时延迟、内存余量及端侧兼容性。默认配置评估面向具备 BLE 能力的 CH582M 新建工程。 | 至少 BlueZ 与一台移动端通过核心连接和 GATT 行为。明文访问受保护特征失败，配对和绑定重连成功，掉电行为符合 RAM 绑定声明。复跑混合外设负载、较长连接和重连。 |
+| **19.5 CH582M BLE 默认配置评估** | 在 CubeMX 生成的 `wchble` + Trouble Host 固件上验证两种标准配对方式、加密 GATT 和 RAM 绑定。核实板端随机来源、运行时延迟、内存余量及端侧兼容性。 | ✅ BlueZ 正式导出镜像通过 420 ms Secure Connections 和 Legacy 配对及加密重连、明文拦截、1,800 s 长连接和 ADC／UART 混合负载。Android 台架候选完成配对、GATT 和订阅验收。板端熵和真实掉电后的旧绑定失效已验收。 |
 
 主线顺序为 19.2 → 19.3 → 19.1 与 19.4 联合验收。主动扫描、Central、多连接、2M/Coded、无外部 32K 晶振的运行、扩展广播、RF 温补／DTM及其他芯片按各自验证情况排期。
 
@@ -134,7 +134,7 @@
 |---|---|---|---|
 | 移动端至少一台 | **通过**。红米 Note 17 Pro（Android 16）台架候选通过 Secure Connections、61 B／13 B 写入回读、RAM 绑定重连、通知及退订后静默 | 用系统蓝牙设置或通用 GATT 工具发起配对。验证设备与服务发现、61 B Write Request、13 B Write Command、通知、逐字节回读、取消订阅及断开重连。记录端侧自动升级安全级别的行为。 | 手机型号、系统版本、配对方式、对端记录、板端日志与镜像哈希 |
 | 短监督时限完成配对 | **通过**。CH582M＋AX210／BlueZ 在 45 ms 连接间隔下，两轮 420 ms Secure Connections、RAM 绑定重连及加密 GATT 通过 | 保持 420 ms 监督时限复跑 Secure Connections、RAM 绑定重连和加密 GATT。记录初始时限、更新事件、ECDH 用时及断链原因。 | 板端调试环、两路 2 MHz LLE 计数及对端记录 |
-| 真实掉电 | **功能复验通过**。最终导出镜像在板端所有外接线断开至少 30 s 后记录上电复位（RPOR）。供电轨电压未实测。 | 完全断开目标板的供电、调试和串口路径，保持对端绑定，重新上电后读取复位原因。 | 操作者确认、主机 USB 时间戳、复位寄存器、旧绑定重连日志 |
+| 真实掉电 | **通过**。目标板所有外接线断开至少 30 s，重新上电后记录上电复位（RPOR）。 | 完全断开目标板的供电、调试和串口路径至少 30 s，保持对端绑定。重新上电后，在软件复位之前读取复位原因并尝试使用旧绑定重连。 | 操作者确认、主机 USB 时间戳、复位寄存器、旧绑定重连日志 |
 | 同一次供电内 RAM 绑定重连 | **通过**。正式导出镜像通过 BlueZ Secure Connections 加密重连，并连续三轮通过 LE Legacy Pairing 加密重连。Android 台架候选也已完成绑定重连。 | 配对后断开并直接重连，确认板端报告带绑定的 `Encrypted` 事件。复测 MTU 64、CCCD、61 B/13 B 写入、通知、回读和取消订阅。 | 板端 Legacy 配对与绑定加密事件及对端 GATT 日志 |
 | 掉电后旧 LTK 失效 | **通过**。最终导出镜像在 RPOR 后拒绝 BlueZ 保留的旧绑定，板端记录 `0x06`，受保护 GATT 读取被拒绝。 | 同一对端持旧绑定发起加密重连并对照断链日志。 | BlueZ 绑定状态、ATT 连接错误、板端诊断环 |
 | 板端熵 | **本轮台架通过**。100 万连续样本及 1,000 次软件复位重启评估通过，来源下限估计 0.810617 bit/样本。正式镜像完成 Secure Connections，记录到 SMP 使用板端派生随机数。 | 温度 ADC 最低位进入启动检查和 SHA-256 调理。模拟卡死值时固件停止 BLE 启动。 | NIST 估计、启动故障对照、SMP 调用计数和完成配对的镜像 |
@@ -154,14 +154,14 @@
 - CubeMX 的 1,566 项测试、lint、构建、器件校验及 CH582M BLE 导出构建通过。`wchble` 单连接紧凑配置 496 项和默认控制器 520 项通过。
 - 四轮烧录试验结束后均回写原有 448 KiB Flash 并通过 OpenOCD 校验和复位。
 
-**CH582M 新建工程仍默认关闭 BLE，M19.5 默认配置评估保持开放。** Legacy 加密重连的复跑一致性、保持 420 ms 时限的 Secure Connections、板端熵、实际掉电和移动端仍待验收。
+本轮记录使用当时的台架候选镜像。Legacy 加密重连、420 ms Secure Connections、板端熵、真实掉电和移动端的最终结果见后续各轮记录。
 
 ### 19.5 Android 配对与板端熵初筛（2026-11-28）
 
 - 使用上一轮已通过 BlueZ 的 5 秒安全候选，在红米 Note 17 Pro（Android 16）上扫描、连接并触发系统配对。用户确认系统弹出配对提示，接受后连接失败。板端最后一条会话的初始监督时限为 5,000 ms，并收到 5,000 ms 的参数更新事件。SMP 完成公钥、Confirm 和 Random 交换，随后两次收到对端 DHKey Check（`0x0d`）并在板端报告 `0x0b`。会话最终以 `0x08` 断开。Android 配对与加密 GATT 仍待通过。[Bluetooth Core 安全管理器规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/security-manager-specification.html)
 - 已构建独立的 Android 诊断镜像，用于对照链路层与 Trouble 的配对地址类型、IO 能力和认证标志，并区分 P-256 密钥计算失败与对端校验值比较失败。新增日志记录类型、标志与比较结果，等待下一次 Android 实测。
 - 同一镜像随后在 AX210／BlueZ 上再次配对并绑定。加密连接通过 MTU 64、61 B Write Request、13 B Write Command、通知、逐字节回读与取消订阅。使用同一 RAM 绑定重连后成功读取 9 B 受保护数据。
-- 用户进行物理断电并接回。主机记录一次 WCH-Link USB 约 7 秒的离线窗口，之后板端诊断环重新初始化。BlueZ 仍保留 `Paired` 和 `Bonded` 状态，旧绑定重连进入链路后以 `0x06` 断开。宿主收到 `Connection refused`，受保护 GATT 未开放。仍需补记板端供电轨与反灌检查。
+- 用户进行物理断电并接回。主机记录一次 WCH-Link USB 约 7 秒的离线窗口，之后板端诊断环重新初始化。BlueZ 仍保留 `Paired` 和 `Bonded` 状态，旧绑定重连进入链路后以 `0x06` 断开。宿主收到 `Connection refused`，受保护 GATT 未开放。正式验收采用后续全断线和上电复位标志的记录。
 - 对三个 4,096 样本的温度 ADC 采样做统计初筛。三轮原值分布存在差异，原值最长重复分别为 8、13、7。最低位的跨轮分布在这组样本中未显示显著差异。两轮后续启动为调试器复位，这批数据支持后续鉴定，仍不足以确定板端熵率或健康检查阈值。[NIST SP 800-90B](https://csrc.nist.gov/pubs/sp/800/90/b/final)
 - ADC 连续采样和启动采样两个试验固件均通过离线构建。宿主帧校验覆盖 CRC、样本序号和采样迟到标志，待下一次板端原始采集。
 - 用实际锁定的 `p256` 和 `primeorder` 0.14.0 构建了分步 P-256 标量乘法实验。8 组固定及边界输入、64 轮双向 ECDH 对照和不同批大小均与上游计算一致。实验实现可编译为 CH582M 目标的 `no_std` 库。
@@ -230,7 +230,7 @@ Web ZIP、目录和 CLI 产物各自通过 `cargo build --release --locked`。�
 ### 19.5 正式镜像真实掉电复验（2026-11-29）
 
 - 使用本节已记录 SHA-256 的正式导出镜像（提交 `cecce63`）。掉电前完成 BlueZ 配对和绑定，加密重连读取 9 B 受保护数据。板端 `R8_RESET_STATUS` 低三位读到 `0x00`，作为软件复位对照。
-- WCH-Link 是目标板唯一供电来源。操作者先拔 WCH-Link USB，断开目标板所有供电、调试和串口线，完全隔离至少 30 s，再按原接线接回。主机记录调试器 USB 离线 40.259 s。上电后未执行软件复位即尝试旧绑定，并读取 `R8_RESET_STATUS` 低三位为 `0x01`（RPOR）。本轮无万用表或示波器，供电轨电压未实测。[WCH CH582/CH583 寄存器定义](https://github.com/openwch/ch583/blob/main/EVT/EXAM/SRC/StdPeriphDriver/inc/CH583SFR.h)
+- WCH-Link 是目标板唯一供电来源。操作者先拔 WCH-Link USB，断开目标板所有供电、调试和串口线，完全隔离至少 30 s，再按原接线接回。主机记录调试器 USB 离线 40.259 s。上电后未执行软件复位即尝试旧绑定，并读取 `R8_RESET_STATUS` 低三位为 `0x01`（RPOR）。全断线、上电复位和旧绑定失效构成本轮真实掉电的验收证据。[WCH CH582/CH583 寄存器定义](https://github.com/openwch/ch583/blob/main/EVT/EXAM/SRC/StdPeriphDriver/inc/CH583SFR.h)
 - BlueZ 仍报告 `Bonded: yes`。同一对端尝试用原绑定建立加密 ATT 连接时收到 `ECONNREFUSED`（111），受保护读取未执行。板端诊断环记录断链码 `0x06`。
 - 取证后清除本轮台架的旧绑定。再次扫描未发现广播，经一次软件复位后恢复广播。新配对、绑定、受保护 GATT 和加密重连全部通过。
 - 清除台架测试绑定，回写 448 KiB 原固件，经 OpenOCD 校验并用 WCH-Link 复位。

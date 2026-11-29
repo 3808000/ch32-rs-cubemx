@@ -81,11 +81,11 @@ Windows 使用系统 WebView2（Windows 10/11 通常已自带）与 Rust MSVC �
 
 ## CH582M BLE 外设接入（M19）
 
-在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设后，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检要求 80 MHz 系统时钟与外部 32.768 kHz 晶振，并检查 UART1 和 PA9 是否被占用。设备使用静态随机地址，自定义地址会校验格式，缺省使用固定测试地址并在生成物中标注。配对与绑定不在默认导出范围。
+在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设后，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检要求 80 MHz 系统时钟与外部 32.768 kHz 晶振，并检查 UART1 和 PA9 是否被占用。设备使用静态随机地址，自定义地址会校验格式，缺省使用固定测试地址并在生成物中标注。启用后导出支持 LE Secure Connections 和 LE Legacy Pairing，业务特征的读写和订阅要求链路加密。绑定保存在 RAM，掉电后需重新配对。
 
 BLE 随 `ch5xx-hal` 工程导出，包内嵌 `wchble`、`trouble-host`、`host-macros` 与分步 ECDH 作业。使用随包 `Cargo.lock` 运行 `cargo build --release --locked`。依赖缓存齐备时可离线构建。验收范围见 [M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)。
 
-[wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 提供 CH582M LE 1M 射频基础。连接验收使用 `wchble` 的 CH582M 示例。`ble-native/` 已退役，原有实机与许可记录见 [历史基线](docs/m19-native-ble-baseline.md)。
+[wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 提供 CH582M LE 1M 射频基础。CubeMX 生成的镜像已通过 BlueZ 加密 GATT、绑定重连和 30 分钟混合负载复验。`ble-native/` 已退役，原有实机与许可记录见 [历史基线](docs/m19-native-ble-baseline.md)。
 
 ## 验证命令
 
