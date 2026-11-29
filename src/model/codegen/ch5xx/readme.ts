@@ -28,7 +28,8 @@ const FILE_DESCS: Record<string, string> = {
   'src/generated/spi.rs': 'SPI0 初始化（全双工 + 软件 NSS）',
   'src/generated/i2c.rs': 'I2C 初始化（阻塞，peri→scl→sda）',
   'src/generated/adc.rs': 'ADC 初始化（通道 = GPIO 单例）',
-  'src/generated/ble.rs': 'BLE 启动与链路/HCI 泵 + Trouble GATT 服务端（wchble + Trouble）',
+  'src/generated/ble.rs': 'BLE 启动、链路/HCI 泵、受保护 GATT 与分步 ECDH 调度（wchble + Trouble）',
+  'src/generated/entropy.rs': 'CH582M 温度 ADC 熵采集、启动健康检查和种子处理',
 }
 
 export function renderReadme(

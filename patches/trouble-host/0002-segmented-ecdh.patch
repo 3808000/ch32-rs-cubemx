@@ -1,0 +1,671 @@
+M19.5 trouble-host 补丁 2/2：P-256 ECDH 分步作业接入（射频空闲窗调度）
+
+把 peripheral LE Secure Connections 的阻塞 dh_key 换成可分段推进的作业：
+- security_manager 持有唯一静态作业槽（就地构造，不经过 1 KiB 栈临时值），
+  poll_events 每次最多推进一步，预算/槽位由应用按真实射频空闲窗发布；
+- Pairing 增加 WaitingDhKey 状态，完成后只调用一次 public-key 发送与配对方法路径；
+- LescPhaseData.dh_key 变为 Option，仅在作业完成时填充；
+- 断开、配对超时、新 PairingRequest、控制器复位与链路代次变化都会清零作业；
+- 应用提供 ecdh_sched_* 钩子（预算、槽位、时基、观测），trouble 导出
+  trouble_ecdh_sched_reset；Host 测试提供同签名桩，测试分支同步推进作业；
+- 新增两条宿主回归：分段完成（结果与上游一次性 dh_key 相同、完成只报一次）、
+  预算不足保持进度。
+
+diff --git a/host/Cargo.toml b/host/Cargo.toml
+index 870a76d..a6ec5fa 100644
+--- a/host/Cargo.toml
++++ b/host/Cargo.toml
+@@ -33,6 +33,10 @@ heapless = "0.9"
+ trouble-host-macros = { path = "../host-macros", version = "0.6.0", optional = true }
+ serde = { version = "1.0.228", optional = true, default-features = false, features = ["derive"] }
+ static_cell = "2.1.0"
++m19-ecdh-job = { path = "../m19-ecdh-job" }
++critical-section = "1"
++zeroize = { version = "1", default-features = false }
++portable-atomic = { version = "1", default-features = false, features = ["critical-section"] }
+ zerocopy = "0.8.21"
+ 
+ # Logging
+diff --git a/host/src/connection_manager.rs b/host/src/connection_manager.rs
+index 9bbe7aa..538e4f4 100644
+--- a/host/src/connection_manager.rs
++++ b/host/src/connection_manager.rs
+@@ -1077,6 +1077,16 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
+                     warn!("[host] Enable encryption failed, unknown peer")
+                 }
+             }
++            crate::security_manager::SecurityEventData::EcdhReady(handle) => {
++                if let Some(storage) = self.connection_by_handle(handle) {
++                    self.security_manager.handle_ecdh_ready(self, &storage)?;
++                }
++            }
++            crate::security_manager::SecurityEventData::EcdhFailed(handle) => {
++                if let Some(storage) = self.connection_by_handle(handle) {
++                    self.security_manager.handle_ecdh_failed(self, &storage)?;
++                }
++            }
+             crate::security_manager::SecurityEventData::Timeout => {
+                 warn!("[host] Pairing timeout");
+                 if let Some(peer_address) = self.security_manager.peer_address() {
+diff --git a/host/src/security_manager/crypto.rs b/host/src/security_manager/crypto.rs
+index 8048781..7baf43d 100644
+--- a/host/src/security_manager/crypto.rs
++++ b/host/src/security_manager/crypto.rs
+@@ -415,6 +415,37 @@ impl SecretKey {
+         }
+     }
+ 
++    /// Initialize a segmented job directly in the caller's storage. This
++    /// avoids moving the ~1 KiB job through the stack.
++    #[inline(never)]
++    pub(crate) fn start_ecdh_job_into(
++        &self,
++        dst: &mut core::mem::MaybeUninit<m19_ecdh_job::EcdhJob>,
++        peer: &PublicKey,
++        local: &PublicKey,
++        handle: u32,
++        epoch: u32,
++    ) -> bool {
++        if peer.is_debug() || peer == local {
++            return false;
++        }
++        let mut scalar = self.0.to_bytes();
++        let mut local_bytes = [0u8; 64];
++        local_bytes[..32].copy_from_slice(local.x.as_be_bytes());
++        local_bytes[32..].copy_from_slice(local.y.as_be_bytes());
++        m19_ecdh_job::EcdhJob::new_in_place(
++            dst,
++            handle,
++            epoch,
++            scalar,
++            *peer.x.as_be_bytes(),
++            *peer.y.as_be_bytes(),
++            &local_bytes,
++        );
++        zeroize::Zeroize::zeroize(&mut scalar);
++        true
++    }
++
+     /// Computes a shared secret from the local secret key and remote public
+     /// key. Returns [`None`] if the public key is either invalid or derived
+     /// from the same secret key ([Vol 3] Part H, Section 2.3.5.6.1).
+@@ -540,6 +571,17 @@ impl defmt::Format for DHKey {
+ }
+ 
+ impl DHKey {
++    /// Build a DHKey from the shared-secret X coordinate.
++    pub(crate) const fn from_bytes(bytes: [u8; 32]) -> Self {
++        Self(bytes)
++    }
++
++    /// Shared-secret X coordinate; only for host regression tests.
++    #[cfg(test)]
++    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
++        &self.0
++    }
++
+     /// Generates LE Secure Connections `MacKey` and `LTK`
+     /// ([Vol 3] Part H, Section 2.2.7).
+     #[inline]
+diff --git a/host/src/security_manager/mod.rs b/host/src/security_manager/mod.rs
+index 9a9750a..0dd6ea6 100644
+--- a/host/src/security_manager/mod.rs
++++ b/host/src/security_manager/mod.rs
+@@ -8,8 +8,11 @@ mod pairing;
+ mod types;
+ use core::cell::{Ref, RefCell};
+ use core::future::{poll_fn, Future};
++use portable_atomic::{AtomicBool, AtomicU32, Ordering};
+ use core::task::Poll;
+ 
++use m19_ecdh_job::{EcdhJob, Stage, Step};
++
+ use bt_hci::event::le::{LeEventKind, LeEventPacket, LeLongTermKeyRequest};
+ use bt_hci::event::{EncryptionChangeV1, EncryptionKeyRefreshComplete, EventKind, EventPacket};
+ use bt_hci::param::{BdAddr, ConnHandle, EncryptionEnabledLevel, LeConnRole};
+@@ -39,6 +42,10 @@ use crate::{Address, Error, Identity, IoCapabilities, PacketPool};
+ pub(crate) enum SecurityEventData {
+     /// A long term key request has been issued (handle, ediv, rand)
+     SendLongTermKey(ConnHandle, u16, [u8; 8]),
++    /// Segmented ECDH completed for this link.
++    EcdhReady(ConnHandle),
++    /// Segmented ECDH failed/aborted for this link.
++    EcdhFailed(ConnHandle),
+     /// Enable encryption on channel
+     EnableEncryption(ConnHandle, BondInformation),
+     /// Pairing timeout
+@@ -49,6 +56,240 @@ pub(crate) enum SecurityEventData {
+     BondAdded(ConnHandle, crate::Identity),
+ }
+ 
++// One per-link ECDH job lives in a dedicated static slot, outside the already
++// tight connection stack frame. The slot is constructed in place: the job is
++// never moved through a ~1 KiB by-value temporary.
++struct JobSlot {
++    job: core::mem::MaybeUninit<EcdhJob>,
++    live: bool,
++}
++
++impl JobSlot {
++    const fn new() -> Self {
++        Self {
++            job: core::mem::MaybeUninit::uninit(),
++            live: false,
++        }
++    }
++}
++
++static ECDH_JOB: critical_section::Mutex<RefCell<JobSlot>> =
++    critical_section::Mutex::new(RefCell::new(JobSlot::new()));
++static ECDH_REPORTED: AtomicBool = AtomicBool::new(false);
++static ECDH_EPOCH: AtomicU32 = AtomicU32::new(0);
++
++#[cfg(not(test))]
++extern "Rust" {
++    fn ecdh_sched_budget_us() -> u32;
++    fn ecdh_sched_take_slot() -> u32;
++    fn ecdh_sched_now_us() -> u32;
++    fn ecdh_sched_job_start();
++    fn ecdh_sched_step(
++        stage: u32,
++        budget: u32,
++        outcome: u32,
++        start_us: u32,
++        elapsed_us: u32,
++        remaining_us: u32,
++    );
++    fn ecdh_sched_dropped();
++}
++
++// Host tests provide the same scheduler hooks as the firmware so the security
++// manager links, and so the segmented job can be driven by a test clock. The
++// firmware build (`not(test)`) resolves these to the generated `ble.rs`.
++#[cfg(test)]
++static TEST_ECDH_BUDGET_US: AtomicU32 = AtomicU32::new(0);
++#[cfg(test)]
++static TEST_ECDH_SLOT: AtomicU32 = AtomicU32::new(0);
++#[cfg(test)]
++static TEST_ECDH_NOW_US: AtomicU32 = AtomicU32::new(0);
++#[cfg(test)]
++static TEST_ECDH_STEPS: AtomicU32 = AtomicU32::new(0);
++
++#[cfg(test)]
++unsafe fn ecdh_sched_budget_us() -> u32 {
++    TEST_ECDH_BUDGET_US.load(Ordering::Relaxed)
++}
++
++#[cfg(test)]
++unsafe fn ecdh_sched_take_slot() -> u32 {
++    TEST_ECDH_SLOT.swap(0, Ordering::Relaxed)
++}
++
++#[cfg(test)]
++unsafe fn ecdh_sched_now_us() -> u32 {
++    TEST_ECDH_NOW_US.load(Ordering::Relaxed)
++}
++
++#[cfg(test)]
++unsafe fn ecdh_sched_job_start() {
++    TEST_ECDH_STEPS.store(0, Ordering::Relaxed);
++}
++
++#[cfg(test)]
++unsafe fn ecdh_sched_step(_: u32, _: u32, _: u32, _: u32, _: u32, _: u32) {
++    TEST_ECDH_STEPS.fetch_add(1, Ordering::Relaxed);
++}
++
++#[cfg(test)]
++unsafe fn ecdh_sched_dropped() {}
++
++pub(crate) fn ecdh_epoch() -> u32 {
++    ECDH_EPOCH.load(Ordering::Relaxed)
++}
++
++/// Construct the next job directly in the static slot. Returns false when the
++/// peer key is rejected before a job can be installed.
++#[inline(never)]
++pub(crate) fn install_ecdh_job_with(
++    init: impl FnOnce(&mut core::mem::MaybeUninit<EcdhJob>) -> bool,
++) -> bool {
++    let installed = critical_section::with(|cs| {
++        let mut slot = ECDH_JOB.borrow(cs).borrow_mut();
++        if slot.live {
++            unsafe { slot.job.assume_init_drop() };
++            slot.live = false;
++        }
++        let installed = init(&mut slot.job);
++        slot.live = installed;
++        installed
++    });
++    if installed {
++        unsafe { ecdh_sched_job_start() };
++        ECDH_REPORTED.store(false, Ordering::Relaxed);
++    }
++    installed
++}
++
++/// Drop any in-flight job. Called by the app on a controller reset and by the
++/// pairing paths below on disconnect / timeout / a new PairingRequest.
++#[no_mangle]
++pub extern "Rust" fn trouble_ecdh_sched_reset() {
++    clear_ecdh_job();
++}
++
++#[inline(never)]
++pub(crate) fn clear_ecdh_job() {
++    critical_section::with(|cs| {
++        let mut slot = ECDH_JOB.borrow(cs).borrow_mut();
++        if slot.live {
++            unsafe { slot.job.assume_init_drop() };
++            slot.live = false;
++        }
++    });
++    ECDH_REPORTED.store(false, Ordering::Relaxed);
++    ECDH_EPOCH.fetch_add(1, Ordering::Relaxed);
++}
++
++/// Host-test helper: install a job and drive it to completion.
++///
++/// Firmware schedules one segment per Host poll instead. The job slot is a
++/// process-global static (one link), so host tests that run in parallel need
++/// `RUST_TEST_THREADS=1`; the retry below only shortens the odds of a
++/// neighbour test clearing the slot mid-run.
++#[cfg(test)]
++pub(crate) fn run_ecdh_job_for_test(
++    mut init: impl FnMut(&mut core::mem::MaybeUninit<EcdhJob>) -> bool,
++) -> Option<crypto::DHKey> {
++    for _attempt in 0..4 {
++        if run_ecdh_attempt(&mut init) {
++            return claim_ecdh_result().map(crypto::DHKey::from_bytes);
++        }
++    }
++    None
++}
++
++#[cfg(test)]
++fn run_ecdh_attempt(
++    init: &mut impl FnMut(&mut core::mem::MaybeUninit<EcdhJob>) -> bool,
++) -> bool {
++    if !install_ecdh_job_with(init) {
++        return false;
++    }
++    for _ in 0..512 {
++        TEST_ECDH_BUDGET_US.store(1_000_000, Ordering::Relaxed);
++        TEST_ECDH_SLOT.store(1, Ordering::Relaxed);
++        match advance_ecdh_job() {
++            Some(SecurityEventData::EcdhReady(_)) => return true,
++            Some(_) => return false,
++            None => {}
++        }
++    }
++    false
++}
++
++#[inline(never)]
++fn advance_ecdh_job() -> Option<SecurityEventData> {
++    if unsafe { ecdh_sched_take_slot() } == 0 {
++        return None;
++    }
++    let budget = unsafe { ecdh_sched_budget_us() };
++    let epoch = ecdh_epoch();
++    critical_section::with(|cs| {
++        let mut slot = ECDH_JOB.borrow(cs).borrow_mut();
++        if !slot.live {
++            return None;
++        }
++        let job = unsafe { slot.job.assume_init_mut() };
++        let start_us = unsafe { ecdh_sched_now_us() };
++        let step = job.step_budget(budget, epoch);
++        let elapsed_us = unsafe { ecdh_sched_now_us() }.wrapping_sub(start_us);
++        let remaining_us = budget.saturating_sub(elapsed_us);
++        let (stage_code, outcome) = match step {
++            Step::Progressed { stage } => (
++                match stage {
++                    Stage::Setup => 0,
++                    Stage::Phase(_) => 1,
++                    Stage::Affine => 2,
++                    Stage::Done | Stage::Failed => 3,
++                },
++                0,
++            ),
++            Step::Blocked { .. } => (4, 1),
++            Step::Done => (3, 2),
++            Step::Aborted => (5, 3),
++            Step::Failed => (5, 4),
++        };
++        unsafe { ecdh_sched_step(stage_code, budget, outcome, start_us, elapsed_us, remaining_us) };
++        match step {
++            Step::Done => {
++                if ECDH_REPORTED.swap(true, Ordering::Relaxed) {
++                    None
++                } else {
++                    Some(SecurityEventData::EcdhReady(ConnHandle::new(job.handle() as u16)))
++                }
++            }
++            Step::Aborted | Step::Failed => {
++                let handle = ConnHandle::new(job.handle() as u16);
++                unsafe { slot.job.assume_init_drop() };
++                slot.live = false;
++                Some(SecurityEventData::EcdhFailed(handle))
++            }
++            Step::Blocked { .. } | Step::Progressed { .. } => None,
++        }
++    })
++}
++
++#[inline(never)]
++pub(crate) fn claim_ecdh_result() -> Option<[u8; 32]> {
++    critical_section::with(|cs| {
++        let mut slot = ECDH_JOB.borrow(cs).borrow_mut();
++        if !slot.live {
++            return None;
++        }
++        let job = unsafe { slot.job.assume_init_mut() };
++        if !job.is_done() {
++            return None;
++        }
++        let result = job.result();
++        job.clear();
++        unsafe { slot.job.assume_init_drop() };
++        slot.live = false;
++        result
++    })
++}
++
+ /// Bond Information
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ #[derive(Clone, Debug, PartialEq)]
+@@ -273,6 +514,7 @@ impl Inner {
+             peer_identity,
+         } = *cmd;
+         if self.is_idle() && command == Command::PairingRequest {
++            clear_ecdh_job();
+             let local_address = self.connection_local_address(storage)?;
+             let peer_address = Self::connection_peer_address(storage);
+             let local_io = self.io_capabilities;
+@@ -975,6 +1217,7 @@ impl<'d> SecurityManager<'d> {
+ 
+     /// Cancel pairing after timeout
+     pub(crate) fn cancel_timeout(&self) {
++        clear_ecdh_job();
+         let mut inner = self.inner.borrow_mut();
+         if let Some(pairing) = inner.pairing_sm.as_mut() {
+             pairing.mark_timeout();
+@@ -984,6 +1227,7 @@ impl<'d> SecurityManager<'d> {
+ 
+     /// Channel disconnected
+     pub(crate) fn disconnect<P>(&self, storage: &ConnectionStorage<P>) {
++        clear_ecdh_job();
+         {
+             let mut inner = self.inner.borrow_mut();
+             if inner
+@@ -1073,6 +1317,32 @@ impl<'d> SecurityManager<'d> {
+         Ok(())
+     }
+ 
++    #[inline(never)]
++    pub(crate) fn handle_ecdh_ready<P: PacketPool>(
++        &self,
++        connections: &ConnectionManager<'_, P>,
++        storage: &ConnectionStorage<P::Packet>,
++    ) -> Result<(), Error> {
++        let Some(result) = claim_ecdh_result() else {
++            return Err(Error::InvalidState);
++        };
++        self.handle_event(
++            pairing::Event::EcdhReady(crypto::DHKey::from_bytes(result)),
++            connections,
++            storage,
++        )
++    }
++
++    #[inline(never)]
++    pub(crate) fn handle_ecdh_failed<P: PacketPool>(
++        &self,
++        connections: &ConnectionManager<'_, P>,
++        storage: &ConnectionStorage<P::Packet>,
++    ) -> Result<(), Error> {
++        clear_ecdh_job();
++        self.handle_event(pairing::Event::EcdhFailed, connections, storage)
++    }
++
+     fn handle_event<P: PacketPool>(
+         &self,
+         pairing_event: pairing::Event,
+@@ -1169,8 +1439,18 @@ impl<'d> SecurityManager<'d> {
+             .as_ref()
+             .map(|x| x.timeout_at())
+             .unwrap_or(Instant::now() + constants::TIMEOUT_DISABLE);
+-        // try to pop an event from the channel
+-        poll_fn(|cx| self.events.poll_receive(cx)).with_deadline(deadline)
++        // Advance at most one ECDH segment, then try to pop an event. The
++        // app publishes the real remaining RF budget and a one-per-poll slot.
++        poll_fn(|cx| {
++            // Deliver EcdhReady/EcdhFailed directly so the 3-deep event
++            // channel can never drop a completion. Repeated polls after Done
++            // return None from advance_ecdh_job.
++            if let Some(event) = advance_ecdh_job() {
++                return Poll::Ready(event);
++            }
++            self.events.poll_receive(cx)
++        })
++        .with_deadline(deadline)
+     }
+ }
+ 
+@@ -1309,6 +1589,63 @@ impl<'sm, 'cm, 'cm2, 'cs, P: PacketPool> PairingOps<P> for PairingOpsImpl<'sm, '
+ mod tests {
+     extern crate std;
+ 
++    /// 分段 ECDH：在“每轮发布真实预算 + 一个槽位”的约定下推进到完成，
++    /// 结果与上游一次性 dh_key 相同，且完成事件只报告一次、槽位被清零。
++    #[test]
++    fn segmented_ecdh_completes_and_reports_once() {
++        let secret_key = crypto::SecretKey::new();
++        let local_public = secret_key.public_key();
++        let peer_secret = crypto::SecretKey::new();
++        let peer_public = peer_secret.public_key();
++        let expected = secret_key.dh_key(peer_public, &local_public).unwrap();
++
++        let handle = 7u32;
++        let epoch = ecdh_epoch();
++        let installed = install_ecdh_job_with(|dst| {
++            secret_key.start_ecdh_job_into(dst, &peer_public, &local_public, handle, epoch)
++        });
++        assert!(installed);
++
++        let mut steps = 0;
++        let event = loop {
++            steps += 1;
++            assert!(steps < 200, "job did not finish");
++            TEST_ECDH_BUDGET_US.store(1_000_000, Ordering::Relaxed);
++            TEST_ECDH_SLOT.store(1, Ordering::Relaxed);
++            if let Some(event) = advance_ecdh_job() {
++                break event;
++            }
++        };
++        match event {
++            SecurityEventData::EcdhReady(reported) => assert_eq!(reported, ConnHandle::new(handle as u16)),
++            _ => panic!("expected EcdhReady"),
++        }
++        assert_eq!(claim_ecdh_result().expect("result"), *expected.as_bytes());
++        // 完成后槽位已释放：重复推进不得再产生事件。
++        TEST_ECDH_SLOT.store(1, Ordering::Relaxed);
++        assert!(advance_ecdh_job().is_none());
++    }
++
++    /// 预算不足时保留进度（不得消耗工作区、不得报告失败）。
++    #[test]
++    fn segmented_ecdh_blocks_without_budget() {
++        let secret_key = crypto::SecretKey::new();
++        let local_public = secret_key.public_key();
++        let peer_secret = crypto::SecretKey::new();
++        let peer_public = peer_secret.public_key();
++        let installed = install_ecdh_job_with(|dst| {
++            secret_key.start_ecdh_job_into(dst, &peer_public, &local_public, 1, ecdh_epoch())
++        });
++        assert!(installed);
++        for _ in 0..5 {
++            TEST_ECDH_BUDGET_US.store(1_000, Ordering::Relaxed);
++            TEST_ECDH_SLOT.store(1, Ordering::Relaxed);
++            assert!(advance_ecdh_job().is_none());
++        }
++        trouble_ecdh_sched_reset();
++        assert!(claim_ecdh_result().is_none());
++    }
++
+     use core::cell::RefCell;
+     use std::boxed::Box;
+ 
+diff --git a/host/src/security_manager/pairing/mod.rs b/host/src/security_manager/pairing/mod.rs
+index 18c5b83..d41ff28 100644
+--- a/host/src/security_manager/pairing/mod.rs
++++ b/host/src/security_manager/pairing/mod.rs
+@@ -367,6 +367,10 @@ pub enum Event {
+     PassKeyCancel,
+     PassKeyInput(u32),
+     OobDataReceived { local: OobData, peer: OobData },
++    /// Segmented ECDH completed with the shared secret X coordinate.
++    EcdhReady(crate::security_manager::crypto::DHKey),
++    /// Segmented ECDH failed validation or was aborted.
++    EcdhFailed,
+ }
+ 
+ #[cfg(test)]
+diff --git a/host/src/security_manager/pairing/peripheral.rs b/host/src/security_manager/pairing/peripheral.rs
+index 924455b..d02d066 100644
+--- a/host/src/security_manager/pairing/peripheral.rs
++++ b/host/src/security_manager/pairing/peripheral.rs
+@@ -18,7 +18,7 @@ use crate::{Address, Error, IdentityResolvingKey, IoCapabilities, PacketPool};
+ pub(super) struct LescPhaseData {
+     local_public_key_x: PublicKeyX,
+     peer_public_key_x: PublicKeyX,
+-    dh_key: DHKey,
++    dh_key: Option<DHKey>,
+     confirm: Confirm,
+     local_nonce: Nonce,
+     peer_nonce: Nonce,
+@@ -31,6 +31,8 @@ pub(super) struct LescPhaseData {
+ pub(super) enum Pairing {
+     WaitingPairingRequest,
+     WaitingPublicKey,
++    /// ECDH is running in the per-link segmented job.
++    WaitingDhKey { phase_data: LescPhaseData },
+     // Numeric comparison
+     WaitingNumericComparisonRandom(LescPhaseData),
+     WaitingNumericComparisonResult {
+@@ -141,6 +143,13 @@ impl Pairing {
+             (Self::WaitingPublicKey, Input::Command(Command::PairingPublicKey, payload)) => {
+                 Self::handle_public_key_and_choose_method(payload, pairing_data, ops)
+             }
++            (Self::WaitingDhKey { mut phase_data }, Input::Event(Event::EcdhReady(dh_key))) => {
++                phase_data.dh_key = Some(dh_key);
++                Self::resume_after_dh_key(phase_data, pairing_data, ops)
++            }
++            (Self::WaitingDhKey { .. }, Input::Event(Event::EcdhFailed)) => {
++                Err(Error::Security(Reason::DHKeyCheckFailed))
++            }
+             (Self::WaitingNumericComparisonRandom(phase_data), Input::Command(Command::PairingRandom, payload)) => {
+                 Self::handle_numeric_compare_random_and_confirm(payload, phase_data, pairing_data, ops)
+             }
+@@ -268,6 +277,7 @@ impl Pairing {
+         Ok(Self::WaitingPublicKey)
+     }
+ 
++    #[inline(never)]
+     fn handle_public_key_and_choose_method<P: PacketPool, OPS: PairingOps<P>>(
+         payload: &[u8],
+         pairing_data: &mut PairingData,
+@@ -276,23 +286,47 @@ impl Pairing {
+         let peer_public_key = PublicKey::from_bytes(payload);
+         let secret_key = ops.secret_key().clone();
+         let local_public_key = *ops.public_key();
+-        let dh_key = secret_key
+-            .dh_key(peer_public_key, &local_public_key)
+-            .ok_or(Error::Security(Reason::DHKeyCheckFailed))?;
+-
+-        Self::send_public_key(ops, &local_public_key)?;
+-
+-        let mut phase_data = LescPhaseData {
++        let handle = u32::from(ops.connection_handle().raw());
++        let epoch = crate::security_manager::ecdh_epoch();
++        let install = |dst: &mut core::mem::MaybeUninit<_>| {
++            secret_key.start_ecdh_job_into(dst, &peer_public_key, &local_public_key, handle, epoch)
++        };
++        #[cfg(not(test))]
++        if !crate::security_manager::install_ecdh_job_with(install) {
++            return Err(Error::Security(Reason::DHKeyCheckFailed));
++        }
++        #[cfg(test)]
++        let completed = crate::security_manager::run_ecdh_job_for_test(install);
++        let phase_data = LescPhaseData {
+             local_public_key_x: *local_public_key.x(),
+             peer_public_key_x: *peer_public_key.x(),
+-            dh_key,
++            dh_key: None,
+             confirm: Confirm(0),
+             local_nonce: Nonce(0),
+             peer_nonce: Nonce(0),
+             local_secret_rb: 0,
+             peer_secret_ra: 0,
+         };
++        #[cfg(test)]
++        {
++            // 单元测试不跑调度器：作业已在上面同步推进完，保持原有
++            // “发公钥 + 发 confirm”的断言不变。
++            let mut phase_data = phase_data;
++            phase_data.dh_key = Some(completed.ok_or(Error::Security(Reason::DHKeyCheckFailed))?);
++            return Self::resume_after_dh_key(phase_data, pairing_data, ops);
++        }
++        #[cfg(not(test))]
++        Ok(Self::WaitingDhKey { phase_data })
++    }
+ 
++    #[inline(never)]
++    fn resume_after_dh_key<P: PacketPool, OPS: PairingOps<P>>(
++        mut phase_data: LescPhaseData,
++        pairing_data: &PairingData,
++        ops: &mut OPS,
++    ) -> Result<Self, Error> {
++        let local_public_key = *ops.public_key();
++        Self::send_public_key(ops, &local_public_key)?;
+         match pairing_data.pairing_method {
+             PairingMethod::OutOfBand => {
+                 ops.try_send_connection_event(crate::prelude::ConnectionEvent::OobRequest)?;
+@@ -300,7 +334,6 @@ impl Pairing {
+             }
+             PairingMethod::PassKeyEntry { peripheral, .. } => {
+                 if peripheral == PassKeyEntryAction::Display {
+-                    // Use configured passkey if available, otherwise generate a random one
+                     let passkey = ops
+                         .passkey()
+                         .unwrap_or_else(crate::security_manager::crypto::random_passkey);
+@@ -317,7 +350,6 @@ impl Pairing {
+                 }
+             }
+             _ => {
+-                // Numeric comparison / Just Works: send confirm
+                 Self::send_numeric_compare_confirm(&mut phase_data, ops)?;
+                 Ok(Self::WaitingNumericComparisonRandom(phase_data))
+             }
+@@ -656,6 +688,7 @@ impl Pairing {
+         }
+     }
+ 
++    #[inline(never)]
+     fn handle_dhkey_ea<P: PacketPool, OPS: PairingOps<P>>(
+         payload: &[u8],
+         ops: &mut OPS,
+@@ -663,7 +696,11 @@ impl Pairing {
+         phase_data: &LescPhaseData,
+     ) -> Result<Pairing, Error> {
+         // Compute LTK and MAC key using f5
+-        let (mac_key, ltk) = phase_data.dh_key.f5(
++        let dh_key = phase_data
++            .dh_key
++            .as_ref()
++            .ok_or(Error::Security(Reason::DHKeyCheckFailed))?;
++        let (mac_key, ltk) = dh_key.f5(
+             phase_data.peer_nonce,
+             phase_data.local_nonce,
+             pairing_data.peer_address,

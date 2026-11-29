@@ -1,17 +1,21 @@
-// M19 19.4：wchble 后端 BLE 生成计划（CH582M + ch5xx-hal）。
+// M19.5：wchble 后端 BLE 生成计划（CH582M + ch5xx-hal）。
 // 只做纯计算与渲染：从 BleConfig 得到广播数据、静态随机地址、GATT UUID 与间隔，
-// 渲染 src/generated/{ble,board,diag}.rs。校验失败返回 error（阻止导出）。
+// 渲染 src/generated/{ble,board,diag,entropy}.rs。校验失败返回 error（阻止导出）。
+//
+// 安全（M19.5）：生成物固定为「Secure Connections + LE Legacy Pairing 兼容 + 受保护 GATT
+// + 分段 P-256 ECDH」。BLE 启动前采集板端熵并执行健康检查。
 import type { Conflict, GeneratedFile, ProjectConfig } from '@/model/types'
 import { BLE_STATIC_ADDRESS_HINT, parseBleStaticAddress } from '@/model/conflicts/rules/bleRules'
 import { DEFAULT_BLE_CONFIG, DEFAULT_WCHBLE_ADDRESS } from '@/model/types/project'
 import { render } from '../render'
 import { BLE_BOARD_RS_TPL, BLE_DIAG_RS_TPL, BLE_RS_TPL } from './templates/bleRs'
+import { ENTROPY_RS_TPL } from './templates/entropyRs'
 
 /** 广播/扫描响应负载上限（legacy advertising，含 TLV 头）。 */
 const BLE_PAYLOAD_MAX = 31
 const NAME_TLV_TYPE = 0x09
 const FLAGS_TLV = [0x02, 0x01, 0x06]
-/** wchble 首版：LE 1M legacy、MTU 64（Trouble 包池 68 = 64 + 4 字节 L2CAP 头）。 */
+/** wchble 安全候选：LE 1M、ATT MTU 64。包池另为 SMP 公钥预留 69 字节。 */
 export const WCHBLE_MTU = 64
 export const WCHBLE_VALUE_MAX = WCHBLE_MTU - 3
 /** GAP(0x1800: 名称) + GATT(0x1801) + 服务 + notify + write + 两个 CCCD。 */
@@ -126,7 +130,10 @@ export function renderBle(config: ProjectConfig): {
     }
   }
   const vars = {
-    name: plan.name.replace(/"/g, '\\"'),
+    name: plan.name.replace(/["\\\p{Cc}]/gu, (character) => {
+      if (character === '"' || character === '\\') return `\\${character}`
+      return `\\u{${character.charCodeAt(0).toString(16)}}`
+    }),
     address: plan.address.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(', '),
     advData: plan.advData.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(', '),
     scanData: plan.scanData.map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(', '),
@@ -143,6 +150,7 @@ export function renderBle(config: ProjectConfig): {
       { path: 'src/generated/ble.rs', content: render(BLE_RS_TPL, vars) },
       { path: 'src/generated/board.rs', content: BLE_BOARD_RS_TPL },
       { path: 'src/generated/diag.rs', content: BLE_DIAG_RS_TPL },
+      { path: 'src/generated/entropy.rs', content: ENTROPY_RS_TPL },
     ],
     notes: plan.notes,
   }

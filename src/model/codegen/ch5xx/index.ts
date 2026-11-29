@@ -115,7 +115,7 @@ export function generateCh5xxProject(
   if (sel.adc) addPeri(renderAdc(usages))
   if (bleRender) {
     files.push(...bleRender.files)
-    modules.push('board', 'diag', 'ble')
+    modules.push('board', 'diag', 'ble', 'entropy')
   }
 
   files.push(renderCoreGenerated(config, data, sel, modules, peripherals))

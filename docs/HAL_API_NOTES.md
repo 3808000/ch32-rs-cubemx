@@ -868,3 +868,33 @@ V003/X035/V103/V203/V307/H417/CH582 逐芯片 fit 截图核：mux radio 列/step
 - WCH 的 CH32x103 与 CH32FV2x_V3x 参考手册按 PCLK2 / RCC_CFGR0.ADCPRE 计算 ADCCLK，上限为 14MHz。V307 EVT 的 `RCC_GetClocksFreq` 同样从 RCC 的 PPRE2 与 ADCPRE 读取分频。V307 的 CTLR3 原始字段保持独立，当前计算以手册定义的 RCC 分频为准。
 - `ch32-hal` @ `a0863ebcc1082f64e508b73d3b944f119b0db77b` 的 `rcc/v1.rs` 和 `rcc/v3.rs` 初始化 PPRE2。它们保留 ADCPRE，ADC 构造也未设置该字段。V103 与 V307 对应的 HAL PAC 提供 `RCC.cfgr0().modify`、`set_adcpre` 和 `Adcpre::DIV2/4/6/8`。生成工程在 `generated::init` 中先写共享 ADCPRE，再构造 ADC。设置由 `clock.json` 的后端能力字段触发。
 - V103 保持各预设原有总线速度，用 ADCPRE ÷4 将 48/72/80MHz 预设的 ADCCLK 分别设为 12/9/10MHz。V307 的 144MHz 预设保留 SYSCLK、HCLK 与 PCLK1，采用 APB2 ÷2 与 ADCPRE ÷6。96MHz 档用 PCLK2 24MHz ÷2，48MHz 档用 PCLK2 48MHz ÷4，四个预设的 ADCCLK 均为 12MHz。
+
+## 21. wchble / trouble-host 安全接入的逐字 API（M19.5，2026-11-29）
+
+真相源：`public/vendor/wchble.zip`（本地 `ch582-m19-main` 安全候选快照，provenance 见
+`patches/wchble/PROVENANCE.md`）与 `public/vendor/trouble-host.zip`（trouble `3aa6fd2`
++ `patches/trouble-host/0001-…`、`0002-…`、`0003-…`）。生成器只用下列签名，改动前必须重核：
+
+| 用途 | 签名（逐字） |
+|---|---|
+| 板内温度采集 | `peripherals.ADC.reborrow()` 交给 `Adc::new(adc, Config::default())`。通过 `enable_temperature()` 取得通道，`blocking_read(&mut temperature)` 返回 12 位采样值。采集完成后，原有 ADC 令牌交给生成的应用外设初始化。 |
+| 熵注入 | `SoftRunner::set_entropy_seed(&mut self, seed: &[u8; 32]) -> bool`（与现有密钥相同返回 `false`） |
+| 会话随机数 | `SoftRunner::fill_random(&mut self, out: &mut [u8])`（ChaCha20 DRBG；SMP 用 `wchble::rand::ChaCha20Drbg::from_seed(&[u8;32])`） |
+| 链路加密 | `LinkExtras::Aes = wchble::crypto::Aes128`；`Session<Aes128>`；feature 位 `wchble::ll::ctrl::FEATURE_LE_ENCRYPTION` |
+| 空闲窗钩子 | `LinkExtras::idle_gap(&mut self, soft: &mut SoftRunner, _: u32, until: u32)`（`until` 是下一射频事件截止 µs） |
+| 控制器复位 | `LinkRadio::stop(&mut self, clock: &Ch583Clock) -> bool`；`SoftRunner::bridge.take_radio_request()`/`reset_finished()`/`reset_radio_stopped()` |
+| 时间 | `Ch583Clock::now_us() -> u32`、`now_ticks() -> u64`（2 MHz LLE 计数；µs = ticks/2） |
+
+`trouble-host` 侧（补丁 2/2 引入，应用必须在 `src/generated/ble.rs` 定义）：
+
+- 应用提供：`ecdh_sched_budget_us() -> u32`、`ecdh_sched_take_slot() -> u32`、
+  `ecdh_sched_now_us() -> u32`、`ecdh_sched_job_start()`、
+  `ecdh_sched_step(stage: u32, budget: u32, outcome: u32, start_us: u32, elapsed_us: u32, remaining_us: u32)`、
+  `ecdh_sched_dropped()`。
+- trouble 提供：`trouble_ecdh_sched_reset()`（控制器复位/断链时由应用调用，幂等）。
+- 分段作业 crate：`m19-ecdh-job`（`EcdhJob::{new_in_place, step_budget, next_wcet_us, result, clear}`，
+  `p256 = "=0.14.0"` / `primeorder = "=0.14.0"`），经 `trouble-host` 的 `path = "../m19-ecdh-job"` 引入。
+
+宿主回归（`RUST_TEST_THREADS=1`，作业槽是进程级单例）：`security_manager::tests::
+segmented_ecdh_completes_and_reports_once`、`segmented_ecdh_blocks_without_budget`、
+`connection_manager::tests::retains_rpa_when_bond_lookup_substitutes_public_identity`。

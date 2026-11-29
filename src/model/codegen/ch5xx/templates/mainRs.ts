@@ -19,7 +19,7 @@ mod generated;
 <% if (ble) { -%>
 #[qingke_rt::entry]
 fn main() -> ! {
-    // 板级初始化（80MHz + 外部 32.768kHz）、射频/链路与 Trouble Host 都在生成区。
+    // 生成区完成板端熵检查、外设初始化和 BLE 调度。
     generated::ble::start()
 }
 <% } else if (embassy) { -%>

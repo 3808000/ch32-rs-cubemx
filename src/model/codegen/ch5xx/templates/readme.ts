@@ -47,7 +47,7 @@ export const README_TPL = `# <%- projectName %>
 ## 构建
 
 \`\`\`bash
-cargo build --release
+cargo build --release<% if (ble) { %> --locked<% } %>
 \`\`\`
 
 目标 triple 与 \`build-std\` 已由 \`.cargo/config.toml\` 指定；\`rust-toolchain.toml\` 锁定 nightly 与 rust-src。\`build.rs\` 只发 \`cargo:rustc-link-arg-bins=-Tlink.x\`，\`memory.x\` 由 ch5xx-hal 的 \`memory-x\` feature 生成到 \`OUT_DIR\`。
@@ -76,8 +76,10 @@ BLE 32K 时钟源：\`clock32k=<%- clock32k %>\` → \`generated::board::init_wi
 ## 运行时与能力边界
 
 <% if (ble) { -%>
+- BLE 导出附带 \`Cargo.lock\`。新增依赖后可用 Cargo 更新该文件，已有锁文件会在目录再导出时保留。
+- 启动时从板内温度 ADC 采集随机种子。启动健康检查失败会关闭 BLE，并在诊断串口说明原因。
 - BLE 档为 **协作式轮询**：不启用 ch5xx-hal 的 \`embassy\`/\`time-driver-*\` feature，不初始化 embassy 执行器；wchble 的 \`SoftRunner::pump_once\` 与 Trouble future 在射频空闲窗口里推进。
-- ATT MTU **64**（Trouble 包池 68 = 64 + 4 字节 L2CAP 头，见 \`.cargo/config.toml\` 的 \`TROUBLE_HOST_DEFAULT_PACKET_POOL_*\`）；单包特征值上限 61 字节。
+- ATT MTU **64**，单包特征值上限 61 字节。Trouble 包池预留 69 字节以承载 SMP 公钥包。
 - 连接/监督参数由对端决定；链路引擎为单连接 Peripheral，仅 LE 1M legacy 广播。
 - 地址：\`macSource=custom\` 时按人读序写入静态随机地址；出厂 MAC 未被 wchble 读取，缺省回落固定地址（导出报告里有说明）。
 - 绑定信息仅 RAM（无 SNV），复位后需重新配对；首版未接 SMP 配对流程。

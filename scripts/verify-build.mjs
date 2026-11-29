@@ -128,6 +128,7 @@ for (const chip of chips) {
   const isWorkspace = fs.existsSync(rootCargo) && /^\s*\[workspace\]/m.test(fs.readFileSync(rootCargo, 'utf8'))
   const target = chip.toUpperCase().includes('V003') ? 'riscv32ec-unknown-none-elf.json' : undefined
   const args = isWorkspace ? ['xtask', 'build'] : ['build', '--release']
+  if (ble) args.push('--locked')
   if (!isWorkspace && target) args.push('--target', target)
   console.log(`[verify:build] cargo ${args.join(' ')}（首次需拉取依赖，可能数分钟）`)
   const build = spawnSync('cargo', args, { cwd: tmp, env: chipEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 900000 })

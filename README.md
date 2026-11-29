@@ -15,7 +15,7 @@
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
-- **CH582M BLE** 可在 Peripherals → Wireless/BLE 工作区配置。导出只使用 `wchble` 和 Trouble Host，不链接任何 WCH 预编译 BLE 库（无 shim），当前支持 peripheral 角色。BLE 默认关闭，M19.5 验收尚未完成。配置要求见下文 M19 段。
+- **CH582M BLE** 可在 Peripherals → Wireless/BLE 中启用外设角色。生成工程使用 `wchble` 和 Trouble Host，包含加密 GATT、RAM 绑定、RPA 修复和分步 P-256 ECDH。固件从板内温度 ADC 获取随机种子，健康检查失败时关闭 BLE。BLE 默认关闭。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
 - **代码生成**：`src/generated/**` 每次导出整体重写，`src/main.rs` 永不覆盖；导出工程内嵌完整 vendor HAL 并以 path 依赖引用；H417 生成双核 Cargo workspace；导出前有冲突预览与逐文件决议，保留用户手改内容。
 - **工程回读与管理**：`cube.json` 导入/导出可往返编辑；桌面端磁盘工程库、自动保存、最近工程、全局撤销/重做、Monaco 只读预览与 diff、HTML 单文件报告、可选 VS Code 配置。
@@ -83,7 +83,7 @@ Windows 使用系统 WebView2（Windows 10/11 通常已自带）与 Rust MSVC �
 
 在 **Peripherals → Wireless → BLE** 启用 CH582M BLE 外设后，同一配置用于 Project Settings、代码预览和 ZIP／目录导出。导出预检要求 80 MHz 系统时钟与外部 32.768 kHz 晶振，并检查 UART1 和 PA9 是否被占用。设备使用静态随机地址，自定义地址会校验格式，缺省使用固定测试地址并在生成物中标注。配对与绑定不在默认导出范围。
 
-BLE 随 `ch5xx-hal` 工程导出，包内嵌 `wchble`、`trouble-host` 与 `host-macros` 源码。依赖缓存齐备时可离线构建。验收范围见 [M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)。
+BLE 随 `ch5xx-hal` 工程导出，包内嵌 `wchble`、`trouble-host`、`host-macros` 与分步 ECDH 作业。使用随包 `Cargo.lock` 运行 `cargo build --release --locked`。依赖缓存齐备时可离线构建。验收范围见 [M19 正式接入契约](docs/M19_NATIVE_BLE_CONTRACT.md)。
 
 [wchble PR #34](https://github.com/ch32-rs/wchble/pull/34) 提供 CH582M LE 1M 射频基础。连接验收使用 `wchble` 的 CH582M 示例。`ble-native/` 已退役，原有实机与许可记录见 [历史基线](docs/m19-native-ble-baseline.md)。
 

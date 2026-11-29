@@ -29,10 +29,19 @@ panic-halt = "1.0"
 # SPI 的 MODE_0/MODE_3 常量来自 embedded-hal 1.0（Config.mode 的类型）
 embedded-hal = "1.0"
 <% if (ble) { -%>
-# M19 19.4：wchble 负责 RF/LL/软 HCI，Trouble Host 负责 GAP/ATT/GATT；无 WCH BLE 二进制。
-# 两个 crate 由导出层内嵌到 vendor/（源码 + 生成清单，离线可构建）。
-wchble = { path = "vendor/wchble", features = ["ch583", "controller-single-link", "link-flash", "small-hci-buffers", "crypto-flash"] }
-trouble-host = { path = "vendor/trouble-host", default-features = false, features = ["peripheral", "gatt", "default-packet-pool"] }
+# M19.5：wchble 负责 RF/LL/软 HCI + 链路加密，Trouble Host 负责 GAP/ATT/GATT/SMP；
+# 无 WCH BLE 二进制。两个 crate 与分步 P-256 作业内嵌在 vendor/，其余依赖由 Cargo.lock 固定。
+# 特性取值 = 420 ms 监督时限实机验收的安全候选：80 B HCI 包、80 B 空口载荷、链路引擎与
+# 加密放 Flash（把 SRAM 留给连接栈与 ECDH 作业）。
+wchble = { path = "vendor/wchble", features = ["ch583", "controller-single-link", "link-flash", "small-hci-buffers", "small-ll-buffers", "crypto-flash"] }
+trouble-host = { path = "vendor/trouble-host", default-features = false, features = ["peripheral", "gatt", "default-packet-pool", "security", "legacy-pairing"] }
+# SMP 的 AES-CMAC/P-256 后端与 RNG 驱动（trouble 的 security 特性走 embassy-crypto 接口）；
+# 与 trouble-host 的 3aa6fd2 清单同一 git rev，锁死不跟分支。
+embassy-crypto = { git = "<%- embassyCryptoGit %>", rev = "<%- embassyCryptoRev %>" }
+embassy-crypto-rustcrypto = { git = "<%- embassyCryptoGit %>", rev = "<%- embassyCryptoRev %>", features = ["embassy-crypto-aes128-ecb", "embassy-crypto-aes128-cmac", "embassy-crypto-p256-ecdh"] }
+# 板端种子用完即清零（P-256 标量由分步作业内部 zeroize）。
+zeroize = { version = "1", default-features = false }
+sha2 = { version = "=0.11.2", default-features = false, features = ["zeroize"] }
 embassy-sync = "0.8"
 embassy-time = { version = "0.5.1", default-features = false, features = ["tick-hz-1_000_000"] }
 embassy-time-driver = "0.2"
@@ -59,6 +68,22 @@ codegen-units = 1
 inherits = "release"
 debug = 2
 strip = false
+<% if (ble) { -%>
+
+# P-256 分步作业在 opt-level=3 下实测（420 ms 监督时限两轮通过）；其余依赖仍按 opt-level=z
+# 省 Flash。改这里必须重测 ECDH 单段耗时与连接栈余量。
+[profile.release.package.p256]
+opt-level = 3
+
+[profile.release.package.primeorder]
+opt-level = 3
+
+[profile.release.package.crypto-bigint]
+opt-level = 3
+
+[profile.release.package.m19-ecdh-job]
+opt-level = 3
+<% } -%>
 <% if (embassy) { -%>
 
 # 逐字照 reference/ch5xx-hal/examples/ch582/Cargo.toml：embassy 0.10/0.5 与本 HAL 需要同一 git rev

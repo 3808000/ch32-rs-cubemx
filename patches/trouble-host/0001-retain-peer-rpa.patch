@@ -1,0 +1,78 @@
+M19.5 trouble-host 补丁 1/2：保留对端 RPA（Android SMP 地址传递）
+
+Android 通过 CONNECT_IND 的 TxAdd=1 使用可解析私有地址（RPA）。控制器未解析 RPA 时，
+绑定查询会把身份换成公共地址，SMP 随后拿公共地址做 DHKey Check 比较而失败（SMP 0x0B）。
+本补丁在连接建立时保留 Peer_Address 中的 RPA（随机地址且高两位为 01），绑定身份不变；
+并加入公开 IRK/RPA 向量的宿主回归（修复前失败）。
+
+注意：分步 ECDH（补丁 2/2）改用「每轮发布预算 + 一个段槽位」的调度约定，
+宿主测试需 RUST_TEST_THREADS=1（作业槽是进程级单例，与固件单连接一致）。
+
+diff --git a/host/src/connection_manager.rs b/host/src/connection_manager.rs
+index cad0a18..9bbe7aa 100644
+--- a/host/src/connection_manager.rs
++++ b/host/src/connection_manager.rs
+@@ -579,7 +579,17 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
+                 }
+                 #[cfg(feature = "security")]
+                 {
+-                    storage.resolvable_addrs = resolvable_addrs;
++                    // Keep the RPA from Peer_Address when the controller could not
++                    // resolve it. Host-side bond lookup may substitute an identity
++                    // address, but SMP needs the address used over the air.
++                    let peer_rpa = resolvable_addrs.peer.or_else(|| {
++                        (peer_addr.kind == AddrKind::RANDOM && peer_addr.addr.raw()[5] >> 6 == 0b01)
++                            .then_some(peer_addr.addr)
++                    });
++                    storage.resolvable_addrs = ResolvablePrivateAddrs {
++                        local: resolvable_addrs.local,
++                        peer: peer_rpa,
++                    };
+                 }
+ 
+                 match role {
+@@ -1632,6 +1642,44 @@ pub(crate) mod tests {
+         assert!(state.queue(1, 0, &[2]).is_err());
+     }
+ 
++    /// Android 侧回归：控制器未解析对端 RPA 时，绑定查询虽把身份换成公共地址，
++    /// SMP 仍必须拿到空口实际使用的随机地址（否则 DHKey Check 比较失败）。
++    #[cfg(feature = "security")]
++    #[test]
++    fn retains_rpa_when_bond_lookup_substitutes_public_identity() {
++        use crate::security_manager::crypto::{IdentityResolvingKey, LongTermKey};
++        use crate::security_manager::BondInformation;
++
++        let mgr = setup();
++        let identity = Identity {
++            addr: Address::new(AddrKind::PUBLIC, BdAddr::new(ADDR_1)),
++            irk: IdentityResolvingKey::new(0x8b3958c158ed64467bd27bc90d3cf54d),
++        };
++        let rpa = BdAddr::new([0x92, 0xf2, 0x8f, 0x84, 0x72, 0x4f]);
++        assert!(identity.irk.unwrap().resolve_address(&rpa));
++        mgr.security_manager
++            .add_bond_information(BondInformation::new(
++                identity,
++                LongTermKey(1),
++                SecurityLevel::Encrypted,
++                true,
++            ))
++            .unwrap();
++
++        let handle = ConnHandle::new(42);
++        mgr.connect_with_rpas(
++            handle,
++            Address::new(AddrKind::RANDOM, rpa),
++            LeConnRole::Peripheral,
++            ConnParams::new(),
++            ResolvablePrivateAddrs::none(),
++        )
++        .unwrap();
++        let storage = mgr.connection_by_handle(handle).unwrap();
++        assert_eq!(storage.peer_identity, identity);
++        assert_eq!(storage.resolvable_addrs.peer, Some(rpa));
++    }
++
+     #[test]
+     fn att_mtu_minimum() {
+         let mgr = setup();

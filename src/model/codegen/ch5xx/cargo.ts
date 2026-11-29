@@ -1,11 +1,12 @@
 // 单核工程骨架：Cargo.toml / rust-toolchain.toml / .cargo/config.toml / build.rs / .gitignore。
 // 契约 D2：nightly + rust-src、[unstable] build-std=["core"]、build.rs 发 -Tlink.x、memory-x feature。
 import type { CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
-import { CH5XX_HAL_GIT, CH5XX_HAL_REV, EMBASSY_GIT, EMBASSY_GIT_REV } from './halRev'
+import { CH5XX_HAL_GIT, CH5XX_HAL_REV, EMBASSY_CRYPTO_GIT, EMBASSY_CRYPTO_REV, EMBASSY_GIT, EMBASSY_GIT_REV } from './halRev'
 import { renderIdeConfigFiles } from './ide'
 import { render } from '../render'
 import { sanitizePackageName } from '../util'
 import * as T from './templates'
+import bleCargoLock from './templates/ble.Cargo.lock?raw'
 
 /** ch5xx 运行时档（Cargo feature 矩阵：blocking / embassy；BLE shim 已归档）。 */
 export type Ch5xxTier = 'blocking' | 'embassy'
@@ -49,6 +50,8 @@ export function renderSkeletonFiles(
         ble,
         embassyGit: EMBASSY_GIT,
         embassyRev: EMBASSY_GIT_REV,
+        embassyCryptoGit: EMBASSY_CRYPTO_GIT,
+        embassyCryptoRev: EMBASSY_CRYPTO_REV,
       }),
     },
     {
@@ -63,6 +66,12 @@ export function renderSkeletonFiles(
     { path: 'build.rs', content: T.BUILD_RS_TPL },
     { path: '.gitignore', content: 'target/\n' },
   ]
+  if (ble) {
+    files.push({
+      path: 'Cargo.lock',
+      content: bleCargoLock.replace('name = "cubemx-ble-project"', `name = "${packageName}"`),
+    })
+  }
   files.push(...renderIdeConfigFiles(config, data, sel))
   return files
 }

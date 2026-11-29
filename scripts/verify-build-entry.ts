@@ -314,7 +314,7 @@ if (isCh5xx) {
   // 保证 CLI 与 Web 产物逐字节同源（先 npm run vendor:ble）。
   if (cargoText.includes('path = "vendor/wchble"')) {
     await extractVendorZip('wchble.zip', ['wchble/'], 'vendor:ble')
-    await extractVendorZip('trouble-host.zip', ['trouble-host/', 'host-macros/'], 'vendor:ble')
+    await extractVendorZip('trouble-host.zip', ['trouble-host/', 'host-macros/', 'm19-ecdh-job/'], 'vendor:ble')
   }
 } else if (halDir && fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch32-hal"')) {
   fs.cpSync(halDir, path.join(out, 'vendor/ch32-hal'), {
