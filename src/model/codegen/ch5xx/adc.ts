@@ -33,13 +33,13 @@ export function renderAdc(usages: PeripheralUsage[]): PeriModule | null {
       ...insts.map((u) => ({
         name: u.id.toLowerCase(),
         type: 'adc::Adc',
-        init: `adc::init_adc(p.${u.id})`,
+        call: `adc::init_adc(p.${u.id})`,
       })),
       // ANALOG 引脚：GPIO 单例（g.adc.blocking_read(&mut g.adc_in0)）
       ...channels.map((c) => ({
         name: c.field,
         type: pinPeriType(c.pin),
-        init: `p.${c.pin}`,
+        call: `p.${c.pin}`,
       })),
     ],
   }

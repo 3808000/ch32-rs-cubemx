@@ -11,15 +11,15 @@ import {
   rolesForMode,
   selectedMode,
   type PeripheralMode,
-} from '../src/components/peripherals/modes'
+} from '../src/model/peripherals/modes'
 import {
   CORE_ROLES,
   ROLE_KEYS,
-  findPeripheralInstance,
+  findPeripheralDescriptor,
   planActivationPins,
   rolesOf,
   type PeriKind,
-} from '../src/components/peripherals/instance'
+} from '../src/model/peripherals/descriptor'
 
 const CHIPS = ['CH32V003F4P6', 'CH32V203C8T6'] as const
 const KINDS: PeriKind[] = ['usart', 'spi', 'i2c']
@@ -200,13 +200,15 @@ describe('mode 驱动的激活引脚推导', () => {
     ])
   })
 
-  it('findPeripheralInstance 返回 modes；ADC 无 modes', () => {
-    const inst = findPeripheralInstance(v003.peripherals, 'USART1')!
+  it('findPeripheralDescriptor 返回 modes 与 coreRoles；ADC 无 modes', () => {
+    const inst = findPeripheralDescriptor(v003.peripherals, 'USART1')!
     expect(inst.kind).toBe('usart')
+    expect(inst.coreRoles).toEqual(CORE_ROLES.usart)
     expect(inst.modes.map((m) => m.id)).toEqual(['asynchronous', 'half-duplex'])
-    const adc = findPeripheralInstance(v003.peripherals, 'ADC1')!
+    const adc = findPeripheralDescriptor(v003.peripherals, 'ADC1')!
     expect(adc.kind).toBe('adc')
+    expect(adc.coreRoles).toEqual([])
     expect(adc.modes).toEqual([])
-    expect(findPeripheralInstance(v003.peripherals, 'TIM2')).toBeNull()
+    expect(findPeripheralDescriptor(v003.peripherals, 'TIM2')).toBeNull()
   })
 })

@@ -37,12 +37,18 @@ export interface BlePlan {
   notes: string[]
 }
 
+export interface BlePlanResult {
+  plan?: BlePlan
+  error?: string
+  code?: Conflict['code']
+}
+
 function tlv(type: number, payload: number[]): number[] {
   return [payload.length + 1, type, ...payload]
 }
 
 /** 从 BleConfig 计算广播/扫描响应；名字放不下时返回错误描述。 */
-export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string; code?: Conflict['code'] } {
+export function planBle(config: ProjectConfig): BlePlanResult {
   const ble = config.ble ?? DEFAULT_BLE_CONFIG
   if (ble.role !== 'peripheral') {
     return {
@@ -111,24 +117,23 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
 
 const hex = (n: number) => `0x${(n & 0xffff).toString(16).toUpperCase()}`
 
-/** 渲染 BLE 生成区的三个文件。 */
-export function renderBle(config: ProjectConfig): {
+/** 缺 plan 时统一的错误判定（validate 与调用方共用，避免诊断分支重复）。 */
+export function blePlanError(planned: BlePlanResult): Conflict | null {
+  if (planned.plan) return null
+  return {
+    code: planned.code ?? 'BLE_ROLE_UNSUPPORTED',
+    level: 'error',
+    message: planned.error ?? 'wchble 生成计划无效',
+  }
+}
+
+export interface BleRenderResult {
   files: GeneratedFile[]
   notes: string[]
-  error?: Conflict
-} {
-  const { plan, error, code } = planBle(config)
-  if (!plan) {
-    return {
-      files: [],
-      notes: [],
-      error: {
-        code: code ?? 'BLE_ROLE_UNSUPPORTED',
-        level: 'error',
-        message: error ?? 'wchble 生成计划无效',
-      },
-    }
-  }
+}
+
+/** 渲染 BLE 生成区四个文件（只接有效 plan；缺 plan 由 blePlanError 先行判定）。 */
+export function renderBle(plan: BlePlan): BleRenderResult {
   const vars = {
     name: plan.name.replace(/["\\\p{Cc}]/gu, (character) => {
       if (character === '"' || character === '\\') return `\\${character}`

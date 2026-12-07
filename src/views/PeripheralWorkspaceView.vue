@@ -9,16 +9,14 @@ import { derivePeripheralUsage } from '@/model/peripherals'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import BleWorkspaceView from './BleWorkspaceView.vue'
 import PeripheralConfigCard from '@/components/PeripheralConfigCard.vue'
-import {
-  findPeripheralInstance,
-  type PeripheralConfigCardApi,
-} from '@/components/peripherals/instance'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
+import type { PeripheralConfigCardApi } from '@/components/peripherals/types'
 import {
   MODE_PARAM_KEY,
   isCodegenSupported,
   selectedMode,
   type PeripheralMode,
-} from '@/components/peripherals/modes'
+} from '@/model/peripherals/modes'
 
 const props = defineProps<{ id: string }>()
 
@@ -28,7 +26,7 @@ const cardRef = ref<PeripheralConfigCardApi | null>(null)
 /** M19：BLE 无 AF 引脚，走独立工作区（数据声明存在才启用）。 */
 const isBle = computed(() => store.deviceData.peripherals.ble?.instance === props.id)
 
-const instance = computed(() => findPeripheralInstance(store.deviceData.peripherals, props.id))
+const instance = computed(() => findPeripheralDescriptor(store.deviceData.peripherals, props.id))
 const usage = computed(() => derivePeripheralUsage(store.config, store.deviceData).find((u) => u.id === props.id) ?? null)
 const active = computed(() => usage.value?.enabled ?? false)
 const modes = computed<PeripheralMode[]>(() => instance.value?.modes ?? [])
@@ -57,7 +55,7 @@ const pendingModeId = computed<string | null>({
     store.setPeripheral(props.id, {
       enabled: u?.enabled ?? false,
       params: { ...(u?.params ?? {}), [MODE_PARAM_KEY]: id },
-      remap: instance.value.kind === 'adc' ? undefined : (u?.remap ?? undefined),
+      remap: instance.value.pinModel === 'af' ? (u?.remap ?? undefined) : undefined,
     })
   },
 })
@@ -79,6 +77,8 @@ const releasing = ref(false)
 const showDeactivate = ref(false)
 
 const pinCount = computed(() => usage.value?.pins.length ?? 0)
+/** 无引脚的片内实例直接停用。 */
+const noPins = computed(() => instance.value?.pinModel === 'none')
 
 async function activateNow() {
   if (!canActivate.value || activating.value) return
@@ -92,7 +92,23 @@ async function activateNow() {
 
 function requestDeactivate() {
   if (!active.value) return
+  // 没有引脚可释放时直接停用，不弹“释放引脚”确认。
+  if (noPins.value) {
+    void deactivateWithoutPins()
+    return
+  }
   showDeactivate.value = true
+}
+
+async function deactivateWithoutPins() {
+  if (releasing.value) return
+  releasing.value = true
+  try {
+    await cardRef.value?.deactivate(false, false)
+    store.notify(`${props.id} 已停用`, 'info')
+  } finally {
+    releasing.value = false
+  }
 }
 
 async function confirmDeactivate() {

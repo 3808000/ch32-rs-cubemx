@@ -19,15 +19,10 @@ import type {
 import { labelToIdent } from '@/model/conflicts'
 import { clockExportIssue, computeClock, matchPreset, mergeClockConfig, sysclkSourceDivider } from '@/model/clock'
 import { enabledUsage, type PeripheralUsage } from '@/model/peripherals'
+import type { GeneratedPeripheralField } from '../peripheralPlugins'
 import { identWithPrefix, pinIdent } from '../util'
-import { peripheralClockErrors } from '../clockValidation'
 
-/** Generated 聚合字段：名字 / 类型 / init 表达式（不含字段名与冒号）。 */
-export interface ModField {
-  name: string
-  type: string
-  init: string
-}
+export type ModField = GeneratedPeripheralField
 
 /** 单个生成区模块（usart/spi/i2c/adc）：文件 + 聚合字段。 */
 export interface PeriModule {
@@ -220,18 +215,12 @@ export function resolveClock(config: ProjectConfig, data: DeviceData): ClockPlan
 // ---------- 生成期错误（D5） ----------
 
 /**
- * ch5xx 专属生成期错误（在 checkConflicts 之外）：
- * - 开漏（HAL 无 API）；
- * - UART 缺 TX/RX、DL 不可表示/误差 >2%；
- * - SPI 缺 SCK、半双工/MODE_1/2、频率不可表示；
- * - I2C 缺 SCL/SDA、Fsys 不在 2..36MHz、SCL>400kHz。
- * 全部带 peripheral 字段，preflight/TabStrip 据此定位到外设页。
+ * GPIO 开漏输出：ch5xx gpio::Output 只有推挽（Speed 是驱动电流，不是开漏）。
+ * 独立于外设实例，保持在诊断序列最前。
  */
-export function generationErrors(config: ProjectConfig, data: DeviceData, usages: PeripheralUsage[]): Conflict[] {
+export function gpioOpenDrainErrors(config: ProjectConfig, data: DeviceData): Conflict[] {
   const out: Conflict[] = []
   const valid = validPinFilter(data)
-
-  // 开漏：ch5xx gpio Output 只有推挽（Speed 是驱动电流，不是开漏）
   for (const a of config.pins ?? []) {
     if (!valid(a)) continue
     if (a.mode === 'OUTPUT' && a.params?.outputType === 'OPEN_DRAIN') {
@@ -243,8 +232,12 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
       })
     }
   }
+  return out
+}
 
-  // UART：peri + RX + TX 必填；DL=round(Fsys/(8*baud))，HAL 拒绝 0/超 16 位/误差>2%
+/** UART：peri + RX + TX 必填；DL=round(Fsys/(8*baud))，HAL 拒绝 0/超 16 位/误差>2%。 */
+export function usartErrors(usages: PeripheralUsage[]): Conflict[] {
+  const out: Conflict[] = []
   for (const u of enabledUsage(usages, 'usart')) {
     if (!u.pins.some((p) => p.role === 'tx')) {
       out.push({ code: 'USART_TX_MISSING', level: 'error', message: `${u.id} 已启用但未分配 TX 引脚，无法生成初始化代码`, peripheral: u.id })
@@ -253,8 +246,12 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
       out.push({ code: 'USART_RX_MISSING', level: 'error', message: `${u.id} 已启用但未分配 RX 引脚，无法生成初始化代码`, peripheral: u.id })
     }
   }
+  return out
+}
 
-  // SPI：全双工 new_blocking 必需 SCK+MOSI+MISO；MODE_1/2 与半双工 HAL 明确不支持
+/** SPI：全双工 new_blocking 必需 SCK+MOSI+MISO；MODE_1/2 与半双工 HAL 明确不支持。 */
+export function spiErrors(usages: PeripheralUsage[]): Conflict[] {
+  const out: Conflict[] = []
   for (const u of enabledUsage(usages, 'spi')) {
     const hasSck = u.pins.some((p) => p.role === 'sck')
     const hasMosi = u.pins.some((p) => p.role === 'mosi')
@@ -282,8 +279,12 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
       })
     }
   }
+  return out
+}
 
-  // I2C：SCL+SDA 必需；Fsys 2..36MHz、SCL≤400kHz（与 HAL timing() 一致）
+/** I2C：SCL+SDA 必需；Fsys 2..36MHz、SCL≤400kHz（与 HAL timing() 一致）。 */
+export function i2cErrors(usages: PeripheralUsage[]): Conflict[] {
+  const out: Conflict[] = []
   for (const u of enabledUsage(usages, 'i2c')) {
     for (const role of ['scl', 'sda'] as const) {
       if (!u.pins.some((p) => p.role === role)) {
@@ -291,9 +292,6 @@ export function generationErrors(config: ProjectConfig, data: DeviceData, usages
       }
     }
   }
-
-  out.push(...peripheralClockErrors(config, data, usages, 'ch5xx-hal'))
-
   return out
 }
 

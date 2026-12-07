@@ -51,7 +51,7 @@ export function renderUsart(usages: PeripheralUsage[]): PeriModule | null {
     fields: instances.map((i) => ({
       name: i.id.toLowerCase(),
       type: `usart::${i.typeName}`,
-      init: `usart::${i.initFn}(${[`p.${i.id}`, `p.${i.rx}`, `p.${i.tx}`].join(', ')})`,
+      call: `usart::${i.initFn}(${[`p.${i.id}`, `p.${i.rx}`, `p.${i.tx}`].join(', ')})`,
     })),
   }
 }

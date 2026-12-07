@@ -95,6 +95,8 @@ export interface ParamSpec {
   min?: number
   max?: number
   kind?: 'number' | 'select' | 'boolean'
+  /** number 参数是否必须为整数（M20.3 片内实例参数校验）。 */
+  integer?: boolean
   label?: string
 }
 
@@ -150,6 +152,16 @@ export interface AdcInstance {
   params: Record<string, ParamSpec>
 }
 
+/** M20.3：片内外设实例（无 AF/ANALOG 引脚；按 driver 激活生成插件，如 IWDG）。 */
+export interface OnChipPeripheralInstance {
+  id: string
+  /** 生成插件驱动标识（如 'iwdg'）。 */
+  driver: string
+  /** 时钟源引用（clock.json sources id，如 'LSI'）。 */
+  clockSource: string
+  params: Record<string, ParamSpec>
+}
+
 export interface PeripheralsData {
   chip: string
   /** ADC 驱动 API 形态：缺省 convert（v1/v3）；v4x7 为 Adc::new -> Result + blocking_read（H4/V4x7） */
@@ -158,6 +170,8 @@ export interface PeripheralsData {
   spi: SpiInstance[]
   i2c: I2cInstance[]
   adc: AdcInstance[]
+  /** M20.3：片内外设实例（可选；如 V203 IWDG）。 */
+  onChip?: OnChipPeripheralInstance[]
   /** M19：片上 BLE 外设能力（无 AF 引脚分配；仅声明实例、后端与占用资源）。 */
   ble?: BleCapability
 }

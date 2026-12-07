@@ -1,18 +1,10 @@
-// 激活外设自动分配核心 AF 引脚的推导测试：PeripheralConfigCard.planActivationPins。
+// 激活外设自动分配核心 AF 引脚的推导测试：model 层 planActivationPins（真实入口）。
 // 数据：真实 CH32V003F4P6（USART1 四档、SPI1 两档、I2C1 三档、ADC1 无核心 AF 角色）。
 import { describe, it, expect } from 'vitest'
-import { planActivationPins, CORE_ROLES } from '../src/components/PeripheralConfigCard.vue'
+import { planActivationPins, CORE_ROLES, rolesOf } from '../src/model/peripherals/descriptor'
 import { getDeviceData } from '@/model/device'
 
 const data = getDeviceData('CH32V003F4P6')
-
-/** 与卡片内部 rolesOf 相同的规整方式：只取给定角色键 */
-function rolesOf(entry: object, keys: string[]): Record<string, string> {
-  const rec = entry as Record<string, string | undefined>
-  const out: Record<string, string> = {}
-  for (const k of keys) if (rec[k]) out[k] = rec[k]
-  return out
-}
 
 describe('planActivationPins 激活自动分配', () => {
   it('USART1 remap 0 → TX=PD5 / RX=PD6', () => {

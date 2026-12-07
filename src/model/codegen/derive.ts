@@ -3,19 +3,13 @@
 import type { Conflict, DeviceData, DmaRequest, GeneratedFile, PinAssignment, ProjectConfig } from '@/model/types'
 import { labelToIdent } from '@/model/conflicts'
 import type { PeripheralUsage } from '@/model/peripherals'
-import { enabledUsage } from '@/model/peripherals'
+import { enabledUsage, usesPeripheralDma } from '@/model/peripherals'
 import { identWithPrefix, pinIdent, pullVariant } from './util'
+import type { GeneratedPeripheralField, PeripheralIrqBinding } from './peripheralPlugins'
 
-// mod.rs 聚合信息
-export interface ModField {
-  name: string // 字段名（实例小写）
-  type: string // 字段类型
-  call: string // init 调用表达式（不含字段名与冒号）
-}
-export interface IrqBinding {
-  irq: string
-  handler: string
-}
+// mod.rs 聚合信息（与插件贡献的字段/IRQ 形状联名，出参语义不变）
+export type ModField = GeneratedPeripheralField
+export type IrqBinding = PeripheralIrqBinding
 export interface PeriModule {
   file: GeneratedFile
   module: string // 'usart' | 'spi' | 'i2c' | 'adc'
@@ -25,9 +19,9 @@ export interface PeriModule {
 
 // ---------- 生成期检查（补充 checkConflicts 之外的 error 级规则） ----------
 
-export function generationErrors(usages: PeripheralUsage[], embassy: boolean, data: DeviceData): Conflict[] {
+/** USART 缺 TX/RX 生成诊断（usart 插件 validate；内容/顺序与历史一致）。 */
+export function usartMissingPinErrors(usages: PeripheralUsage[]): Conflict[] {
   const out: Conflict[] = []
-
   for (const u of enabledUsage(usages, 'usart')) {
     if (!u.pins.some((p) => p.role === 'tx')) {
       out.push({ code: 'USART_TX_MISSING', level: 'error', message: `${u.id} 已启用但未分配 TX 引脚，无法生成初始化代码`, peripheral: u.id })
@@ -36,6 +30,12 @@ export function generationErrors(usages: PeripheralUsage[], embassy: boolean, da
       out.push({ code: 'USART_RX_MISSING', level: 'error', message: `${u.id} 已启用但未分配 RX 引脚，无法生成初始化代码`, peripheral: u.id })
     }
   }
+  return out
+}
+
+/** SPI 缺 SCK/MOSI/MISO 生成诊断（spi 插件 validate）。 */
+export function spiMissingPinErrors(usages: PeripheralUsage[]): Conflict[] {
+  const out: Conflict[] = []
   for (const u of enabledUsage(usages, 'spi')) {
     for (const role of ['sck', 'mosi', 'miso'] as const) {
       if (!u.pins.some((p) => p.role === role)) {
@@ -43,6 +43,12 @@ export function generationErrors(usages: PeripheralUsage[], embassy: boolean, da
       }
     }
   }
+  return out
+}
+
+/** I2C 缺 SCL/SDA 生成诊断（i2c 插件 validate）。 */
+export function i2cMissingPinErrors(usages: PeripheralUsage[]): Conflict[] {
+  const out: Conflict[] = []
   for (const u of enabledUsage(usages, 'i2c')) {
     for (const role of ['scl', 'sda'] as const) {
       if (!u.pins.some((p) => p.role === role)) {
@@ -51,9 +57,15 @@ export function generationErrors(usages: PeripheralUsage[], embassy: boolean, da
     }
   }
 
+  return out
+}
+
+/** embassy 异步全局检查：DMA 缺图 → IRQ → DMAMUX 容量（整体原始排列保持）。 */
+export function asyncGenerationErrors(usages: PeripheralUsage[], embassy: boolean, data: DeviceData): Conflict[] {
+  const out: Conflict[] = []
   // embassy 异步外设需要 TX/RX DMA 请求映射；数据层缺失时兜底报错（阻止导出）
   if (embassy) {
-    for (const u of usages.filter((x) => x.enabled && x.category !== 'adc')) {
+    for (const u of usages.filter((x) => x.enabled && usesPeripheralDma(x))) {
       for (const req of [`${u.id}_TX`, `${u.id}_RX`]) {
         // 只校验请求是否在 dma.json 中；fixed 通道/ DMAMUX 物理通道由 buildDmaPlan 解析
         if (!dmaRequestOf(data, req)) {
@@ -79,7 +91,7 @@ export function generationErrors(usages: PeripheralUsage[], embassy: boolean, da
     // DMAMUX 容量：每个请求需要独占一个物理通道（buildDmaPlan 不复用通道）
     if (dmaModelOf(data) === 'dmamux') {
       const requests = new Set<string>()
-      for (const u of usages.filter((x) => x.enabled && x.category !== 'adc')) {
+      for (const u of usages.filter((x) => x.enabled && usesPeripheralDma(x))) {
         for (const req of [`${u.id}_TX`, `${u.id}_RX`]) {
           if (dmaRequestOf(data, req)) requests.add(req)
         }
@@ -167,7 +179,7 @@ export function dmaRequestOf(data: DeviceData, request: string): DmaRequest | un
 export function dmaRequestsOf(usages: PeripheralUsage[]): string[] {
   const out: string[] = []
   for (const u of usages) {
-    if (!u.enabled || u.category === 'adc') continue
+    if (!u.enabled || !usesPeripheralDma(u)) continue
     out.push(`${u.id}_TX`, `${u.id}_RX`)
   }
   return out

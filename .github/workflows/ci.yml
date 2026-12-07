@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -43,3 +44,73 @@ jobs:
 
       - name: Validate device data
         run: npm run validate:device
+
+  # M20.0 真实 Rust 构建门禁：干净 clone + 预装 stable/nightly 通道（不钉日期），
+  # 不设 CH32_HAL_DIR/CH5XX_HAL_DIR，HAL 由 verify:build 按正式导出同一份
+  # public/vendor/*.zip 落盘（与浏览器导出同源）。
+  # 四条代表组合同矩阵并行，全部阻断；verify:build 的配置由芯片数据自动推导，
+  # 与 tests/fixtures/m20 的显式快照用例不是同一输入（见 docs/M20_EXPORT_BASELINE.md §1）。
+  rust-build:
+    name: Rust build (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # CH32 常规代表：rv32ec tier-3（nightly + rust-src + build-std）
+          - case: ch32-blocking-tier3
+            chip: CH32V003F4P6
+            args: ''
+          # CH32 异步代表：stable + Embassy 与 DMA
+          - case: ch32-async
+            chip: CH32V203C8T6
+            args: --embassy
+          # CH582M BLE：ch5xx-hal + wchble + Trouble（Cargo.lock，--locked）
+          - case: ch582m-ble
+            chip: CH582M
+            args: --ble --clock32k lse
+          # H417 双核：cargo xtask 逐核构建两套自定义 target（+xwchc / +b）
+          - case: h417-dual
+            chip: CH32H417QEU6
+            args: ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # 生成工程自带 rust-toolchain.toml（stable 或 nightly+rust-src）；这里预装同名通道，
+      # 避免构建期临时下载。llvm-tools-preview 供 H417 的 xtask 合并产物使用。
+      - name: Setup Rust toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup toolchain install nightly --profile minimal --no-self-update --component rust-src
+          rustup target add --toolchain stable riscv32imac-unknown-none-elf
+          rustup target add --toolchain nightly riscv32imc-unknown-none-elf
+          rustup component add llvm-tools-preview --toolchain nightly
+          rustup default stable
+          rustc --version
+          cargo --version
+          rustup toolchain list
+
+      # 拉取 ch32-hal/ch5xx-hal/embassy 等 git 依赖较慢，缓存 registry 与 git checkout。
+      - name: Cache cargo registry and git
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('src/model/codegen/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Generate and cargo build
+        run: npm run verify:build -- --chip ${{ matrix.chip }} ${{ matrix.args }}

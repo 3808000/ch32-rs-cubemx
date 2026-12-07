@@ -188,6 +188,27 @@ function validateDevice(dir) {
     }
     for (const [k, spec] of Object.entries(adc.params)) validateParam(`adc.${adc.id}.${k}`, spec)
   }
+  // ---- 3a. 片内外设实例（可选；M20.3，如 IWDG）----
+  if (peripherals.onChip !== undefined) {
+    if (!Array.isArray(peripherals.onChip)) err('peripherals.json', 'onChip 必须是数组')
+    else {
+      const ids = new Set(
+        [...(peripherals.usart ?? []), ...(peripherals.spi ?? []), ...(peripherals.i2c ?? []), ...(peripherals.adc ?? [])].map((i) => i.id),
+      )
+      const onChipIds = new Set()
+      const sourceIds = new Set(clock.sources.map((s) => s.id))
+      for (const oc of peripherals.onChip) {
+        const ctx = `onChip.${oc.id}`
+        if (typeof oc.id !== 'string' || oc.id.trim() === '') { err('peripherals.json', 'onChip.id 必须是非空字符串'); continue }
+        if (ids.has(oc.id) || onChipIds.has(oc.id)) err('peripherals.json', `${ctx}: id 与已有外设重复`)
+        onChipIds.add(oc.id)
+        if (typeof oc.driver !== 'string' || oc.driver.trim() === '') err('peripherals.json', `${ctx}: driver 必须是非空字符串`)
+        if (typeof oc.clockSource !== 'string' || !sourceIds.has(oc.clockSource)) err('peripherals.json', `${ctx}: clockSource ${oc.clockSource} 不在 clock.json sources 中`)
+        for (const [k, spec] of Object.entries(oc.params ?? {})) validateParam(`${ctx}.${k}`, spec)
+      }
+      ok(`片内外设 ${peripherals.onChip.length} 个（driver/clockSource/参数通过）`)
+    }
+  }
   ok('peripherals 与 remap/chip 双向一致，参数默认值合法')
 
   // ---- 4. exti.json ----
@@ -312,6 +333,7 @@ function validateParam(ctx, spec) {
     err('peripherals.json', `${ctx}: 默认值 ${spec.default} 不在 options 内`)
   }
   if (spec.kind === 'number') {
+    if (spec.integer && !Number.isInteger(spec.default)) err('peripherals.json', `${ctx}: integer 参数默认值必须为整数`)
     if (spec.min !== undefined && spec.default < spec.min) err('peripherals.json', `${ctx}: 默认值低于 min`)
     if (spec.max !== undefined && spec.default > spec.max) err('peripherals.json', `${ctx}: 默认值高于 max`)
   }

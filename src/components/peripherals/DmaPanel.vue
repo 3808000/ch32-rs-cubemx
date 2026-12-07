@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// DMA 通道分配面板（M3.2）：按已启用 USART/SPI/I2C 的 TX/RX 请求列出通道分配。
+// DMA 通道分配面板（M3.2/M20.3）：只展示已启用且通过模型 usesPeripheralDma 判定的实例。
+// eligibility 与请求名均来自模型（usesPeripheralDma / dmaRequestsOf），UI 不猜类别或角色。
 // 通道语义完全来自数据层 dma.json：
 //  - model=fixed：请求硬件固定在某个 DMA1_CHn（下拉只有该通道，不可改道）；
 //  - model=dmamux：requests[].channel 是 DMAMUX 请求号，物理通道可任选（H4 16 通道）；
@@ -7,8 +8,8 @@
 import { computed } from 'vue'
 import { Connection } from '@element-plus/icons-vue'
 import { useProjectStore } from '@/controllers/project'
-import { derivePeripheralUsage } from '@/model/peripherals'
-import { buildDmaPlan, dmaChannelsOf, dmaModelOf, dmaRequestOf } from '@/model/codegen/derive'
+import { derivePeripheralUsage, usesPeripheralDma } from '@/model/peripherals'
+import { buildDmaPlan, dmaChannelsOf, dmaModelOf, dmaRequestOf, dmaRequestsOf } from '@/model/codegen/derive'
 import type { DmaAssignment } from '@/model/codegen/derive'
 import EmptyState from '../common/EmptyState.vue'
 
@@ -32,7 +33,7 @@ const modelHint = computed(() => {
 interface DmaRow {
   request: string
   instance: string
-  role: 'TX' | 'RX'
+  role: string
   assignment: DmaAssignment | null
   /** 数据层固定的通道号（fixed）或 DMAMUX 请求号（dmamux） */
   requestNumber?: number
@@ -46,9 +47,10 @@ const rows = computed<DmaRow[]>(() => {
   const plan = buildDmaPlan(store.config, store.deviceData, usages.value)
   const out: DmaRow[] = []
   for (const u of usages.value) {
-    if (!u.enabled || u.category === 'adc') continue
-    for (const role of ['TX', 'RX'] as const) {
-      const request = `${u.id}_${role}`
+    if (!u.enabled || !usesPeripheralDma(u)) continue
+    // 请求 id 由模型给出（如 USART1_TX）；角色仅用于展示，不在 UI 枚举。
+    for (const request of dmaRequestsOf([u])) {
+      const role = request.startsWith(`${u.id}_`) ? request.slice(u.id.length + 1) : request
       const entry = dmaRequestOf(store.deviceData, request)
       const explicit = (store.dma ?? []).find((e) => e.peripheral === request)
       const issues: string[] = []
@@ -208,7 +210,7 @@ function autoAll() {
       title="无可分配的 DMA 请求"
       :description="
         hasDmaRequests
-          ? '先在 Peripherals 中启用 USART / SPI / I2C 实例，TX/RX 请求会出现在这里'
+          ? '先在 Peripherals 中启用支持 DMA 的外设实例，其请求会出现在这里'
           : '该芯片数据层未提供 DMA 请求映射（待核实）'
       "
     />
