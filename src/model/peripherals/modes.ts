@@ -1,6 +1,7 @@
 // 外设工作模式（Mode）数据访问：peripherals.json 的 modes[] 由本模块统一解析。
 // mode id 存放在 PeripheralState.params.opMode（不是 params.mode）：SPI 已用 params.mode
 // 表示 CPOL/CPHA（MODE_0..MODE_3），复用会破坏现有代码生成参数。
+// M20.1：自 components/peripherals/modes.ts 移入模型层（同一实现），供统一外设描述消费。
 import type { ParamSpec } from '@/model/types'
 
 /** peripherals.json 中单个 mode 的描述（仅 UI/配置层，运行时保存在 params.opMode）。 */

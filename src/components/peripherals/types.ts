@@ -23,3 +23,10 @@ export interface DisplaySignalRow {
   signal: string
   list: { pin: string; remap: number }[]
 }
+/** PeripheralConfigCard 通过 defineExpose 暴露的激活/停用 API（供工作区页头调用）。 */
+export interface PeripheralConfigCardApi {
+  activate(modeId?: string): Promise<void>
+  /** confirmEachPin=false 供已自带确认对话框的工作区使用，避免逐引脚重复确认。 */
+  deactivate(releasePins?: boolean, confirmEachPin?: boolean): Promise<void>
+  setActive(active: boolean): Promise<void>
+}

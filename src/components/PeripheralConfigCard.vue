@@ -1,18 +1,15 @@
 <script lang="ts">
-// 供 PeripheralsView / QuickMenu / 单测使用的公共常量与激活分配推导：
+// 视图层公共常量与暴露类型：
 // - 卡片 DOM id（QuickMenu scrollIntoView 定位用）
 // - 折叠状态注入键（Collapse all / Expand all 跨组件控制卡片分区）
-// - planActivationPins：Activate 时按 remap 档 + mode 引脚需求推导核心 AF 引脚
+// - PeripheralConfigCardApi：工作区页头调用的 defineExpose API（类型留在视图层）
 import type { InjectionKey } from 'vue'
-import type { PeripheralConfigCardApi } from '@/components/peripherals/instance'
 
 export const PERIPHERAL_COLLAPSE_KEY: InjectionKey<Record<string, boolean>> = Symbol('peripheral-collapse')
 
 export const cardDomId = (id: string): string => `peri-card-${id}`
 
-export type { PeripheralConfigCardApi }
-export { CORE_ROLES, planActivationPins } from '@/components/peripherals/instance'
-export type { ActivationPin, PeriKind } from '@/components/peripherals/instance'
+export type { PeripheralConfigCardApi } from '@/components/peripherals/types'
 </script>
 
 <script setup lang="ts">
@@ -31,20 +28,24 @@ import PinRemapPanel from '@/components/peripherals/PinRemapPanel.vue'
 import AdcParams from '@/components/peripherals/AdcParams.vue'
 import DisplaySignals from '@/components/peripherals/DisplaySignals.vue'
 import ConflictList from '@/components/peripherals/ConflictList.vue'
-import type { AdcChannelRow, DisplaySignalRow, PinStatusRow, RemapOption } from '@/components/peripherals/types'
+import type {
+  AdcChannelRow,
+  DisplaySignalRow,
+  PinStatusRow,
+  RemapOption,
+} from '@/components/peripherals/types'
 import {
-  CORE_ROLES,
-  findPeripheralInstance,
+  findPeripheralDescriptor,
   planActivationPins,
-  type InstanceInfo,
-} from '@/components/peripherals/instance'
+  type PeripheralDescriptor,
+} from '@/model/peripherals/descriptor'
 import {
   MODE_PARAM_KEY,
   filterParamsForMode,
   isCodegenSupported,
   rolesForMode,
   selectedMode,
-} from '@/components/peripherals/modes'
+} from '@/model/peripherals/modes'
 
 const props = withDefaults(defineProps<{ id: string; workspace?: boolean }>(), { workspace: false })
 
@@ -52,8 +53,8 @@ const store = useProjectStore()
 const { requestOverwrite } = usePinOverwrite(store)
 
 // ---- 实例查找（数据驱动） ----
-const instance = computed<InstanceInfo | null>(() =>
-  findPeripheralInstance(store.deviceData.peripherals, props.id),
+const instance = computed<PeripheralDescriptor | null>(() =>
+  findPeripheralDescriptor(store.deviceData.peripherals, props.id),
 )
 
 // ---- 使用推导 ----
@@ -61,13 +62,13 @@ const usage = computed(() => derivePeripheralUsage(store.config, store.deviceDat
 
 // ---- 当前 mode 与参数集 ----
 const mode = computed(() => selectedMode(instance.value?.modes ?? [], usage.value?.params))
-const modeRoleKeys = computed(() => rolesForMode(mode.value, instance.value ? CORE_ROLES[instance.value.kind] : []))
+const modeRoleKeys = computed(() => rolesForMode(mode.value, instance.value?.coreRoles ?? []))
 const codegenBlocked = computed(() => !!mode.value && !isCodegenSupported(mode.value))
 
 // ---- remap 选项（摘要形如 `remap 0: TX=PD5 RX=PD6`） ----
 const remapOptions = computed<RemapOption[]>(() => {
   const inst = instance.value
-  if (!inst || inst.kind === 'adc') return []
+  if (!inst || inst.pinModel !== 'af') return []
   return inst.remaps.map((r) => {
     const core = modeRoleKeys.value
     const summary = core.filter((role) => r.roles[role]).map((role) => `${role.toUpperCase()}=${r.roles[role]}`).join(' ')
@@ -81,7 +82,7 @@ const pinStatus = computed<PinStatusRow[]>(() => {
   const inst = instance.value
   const u = usage.value
   if (!inst || !u) return []
-  if (inst.kind === 'adc') {
+  if (inst.pinModel !== 'af') {
     return u.pins.map((p) => ({ label: p.role, pin: p.pin, ok: true }))
   }
   const core = modeRoleKeys.value
@@ -96,7 +97,7 @@ const pinStatus = computed<PinStatusRow[]>(() => {
 // ---- ADC 通道分配状态 ----
 const adcStatus = computed<AdcChannelRow[]>(() => {
   const inst = instance.value
-  if (!inst || inst.kind !== 'adc') return []
+  if (!inst || inst.pinModel !== 'analog') return []
   return inst.channels.map((ch) => {
     const a = store.assignments.find((x) => x.mode === 'ANALOG' && x.function === ch.channel)
     return { channel: ch.channel, pin: ch.pin, assignedPin: a?.pin ?? null }
@@ -105,6 +106,7 @@ const adcStatus = computed<AdcChannelRow[]>(() => {
 
 // ---- 该外设的冲突（启用但缺引脚等） ----
 const peripheralConflicts = computed(() => store.conflicts.filter((c) => c.peripheral === props.id))
+const nonParameterConflicts = computed(() => peripheralConflicts.value.filter((c) => !c.parameter))
 
 // ---- 仅展示模式（定时器等，从 remap 数据推导信号映射） ----
 const displaySignals = computed<DisplaySignalRow[]>(() => {
@@ -157,19 +159,19 @@ async function activate(modeId?: string): Promise<void> {
   const params = { ...u.params }
   if (nextMode) params[MODE_PARAM_KEY] = nextMode.id
 
-  // ADC 无可自动分配的核心 AF 角色：保持仅启用
-  if (inst.kind === 'adc' || inst.remaps.length === 0) {
+  // 无 AF 引脚（ADC/片内外设）或数据无 remap 档：只切换启用状态，不分配引脚。
+  if (inst.pinModel !== 'af' || inst.remaps.length === 0) {
     store.setPeripheral(inst.id, { enabled: true, params })
     return
   }
 
   // 当前推导 remap 档优先；数据缺档时回退实例第一档
   const target = inst.remaps.find((r) => r.remap === u.remap) ?? inst.remaps[0]
-  const roleKeys = rolesForMode(nextMode, CORE_ROLES[inst.kind])
+  const roleKeys = rolesForMode(nextMode, inst.coreRoles)
   const targets = planActivationPins(inst.kind, inst.id, target.roles, roleKeys)
   const targetPins = new Set(targets.map((t) => t.pin))
   // 只清理「本 mode 会管理」的核心角色遗留引脚；CTS/RTS/CK/NSS 等可选引脚不在此列
-  const managedRoles = new Set([...CORE_ROLES[inst.kind], ...roleKeys])
+  const managedRoles = new Set([...inst.coreRoles, ...roleKeys])
   const unassigned: string[] = []
   for (const t of targets) {
     const ok = await requestOverwrite(
@@ -225,7 +227,7 @@ function setParam(key: string, value: string | number | boolean) {
   store.setPeripheral(props.id, {
     enabled: u.enabled,
     params: { ...u.params, [key]: value },
-    remap: instance.value?.kind === 'adc' ? undefined : (u.remap ?? undefined),
+    remap: instance.value?.pinModel === 'af' ? (u.remap ?? undefined) : undefined,
   })
 }
 
@@ -296,11 +298,22 @@ defineExpose({ activate, deactivate, setActive })
         </div>
 
         <!-- Parameter Settings（按 mode 过滤参数） -->
-        <ParamSettings v-model:open="paramsOpen" :entries="paramEntries" :params="usage.params" :disabled="!usage.enabled" @change="setParam" />
+        <ParamSettings
+          v-model:open="paramsOpen"
+          :entries="paramEntries"
+          :params="usage.params"
+          :disabled="!usage.enabled"
+          :conflicts="peripheralConflicts"
+          :id-prefix="id"
+          @change="setParam"
+        />
 
-        <!-- Remap / 引脚分配（Connectivity） -->
+        <!-- 片内外设能力提示（仅当数据层声明时钟源时展示，不写具体外设名） -->
+        <div v-if="instance.clockSource" class="pc-clock-hint">时钟源：{{ instance.clockSource }}</div>
+
+        <!-- AF 外设：Remap / 引脚分配 -->
         <PinRemapPanel
-          v-if="instance.kind !== 'adc'"
+          v-if="instance.pinModel === 'af'"
           v-model:open="pinsOpen"
           :options="remapOptions"
           :remap="usage.remap"
@@ -309,12 +322,12 @@ defineExpose({ activate, deactivate, setActive })
           @remap-change="switchRemap"
         />
 
-        <!-- ADC 通道状态 -->
-        <AdcParams v-else v-model:open="pinsOpen" :rows="adcStatus" />
+        <!-- Analog 外设：ADC 通道状态；pinModel=none 仅展示参数 -->
+        <AdcParams v-else-if="instance.pinModel === 'analog'" v-model:open="pinsOpen" :rows="adcStatus" />
       </div>
 
       <!-- 启用但缺引脚等冲突警告 -->
-      <ConflictList v-if="usage.enabled && peripheralConflicts.length" :conflicts="peripheralConflicts" />
+      <ConflictList v-if="usage.enabled && nonParameterConflicts.length" :conflicts="nonParameterConflicts" />
     </template>
 
     <!-- 仅展示（定时器等）：remap 数据推导的信号映射表 -->
@@ -371,6 +384,10 @@ defineExpose({ activate, deactivate, setActive })
 .pc-body.disabled {
   opacity: 0.55;
   pointer-events: none;
+}
+.pc-clock-hint {
+  font-size: var(--mx-fz-label);
+  color: var(--mx-text-muted);
 }
 .pc-mode-line {
   display: flex;

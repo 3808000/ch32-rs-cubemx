@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { generateProject } from '@/model/codegen'
 import { getDeviceData } from '@/model/device'
 import { defaultClock, presetToConfig } from '@/model/clock'
-import { DEFAULT_BLE_CONFIG } from '@/model/types'
+import { DEFAULT_BLE_CONFIG, DEFAULT_SELECTION } from '@/model/types'
 import type { PinAssignment, ProjectConfig } from '@/model/types'
 import { HAL_REV } from '@/model/codegen/halRev'
 import { clockMatrix } from './clock-matrix'
@@ -26,10 +26,36 @@ const embassy = process.argv.includes('--embassy')
 const ble = process.argv.includes('--ble')
 const clock32k = argOf('--clock32k', 'lse') === 'lsi' ? 'lsi' : 'lse'
 const halDir = process.env.CH32_HAL_DIR ?? ''
-const ch5xxHalDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
-// ch5xx-hal 的 build.rs 读取 ../ch5xx-data/data（兄弟目录）；vendor 树需一并复制
-const ch5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(ch5xxHalDir), 'ch5xx-data')
-const halRev = process.env.CH32_HAL_REV ?? HAL_REV
+// M20.0：默认与浏览器正式导出同源（public/vendor/*.zip）；仅显式环境变量才用本地 HAL 路径覆盖。
+const ch5xxHalDir = process.env.CH5XX_HAL_DIR ?? ''
+// ch5xx-hal 的 build.rs 读取 ../ch5xx-data/data（兄弟目录）；显式覆盖时缺省取其兄弟目录，
+// vendor 树需一并复制（zip 内已同时含 ch5xx-hal/ 与 ch5xx-data/）。
+const ch5xxDataDir = process.env.CH5XX_DATA_DIR ?? (ch5xxHalDir ? path.resolve(path.dirname(ch5xxHalDir), 'ch5xx-data') : '')
+
+// M20.0 评审：显式覆盖必须立即诊断有效性，不允许静默退回 ZIP。
+if (halDir && !fs.existsSync(path.join(halDir, 'Cargo.toml'))) {
+  console.error(`[verify] CH32_HAL_DIR 无效：缺少 ${halDir}/Cargo.toml（取消设置则用 public/vendor/ch32-hal.zip）`)
+  process.exit(2)
+}
+if (ch5xxHalDir && !fs.existsSync(path.join(ch5xxHalDir, 'Cargo.toml'))) {
+  console.error(`[verify] CH5XX_HAL_DIR 无效：缺少 ${ch5xxHalDir}/Cargo.toml（取消设置则用 public/vendor/ch5xx-hal.zip）`)
+  process.exit(2)
+}
+// CH5XX_DATA_DIR 语义：仅与 CH5XX_HAL_DIR 配套生效（缺省 ch5xx-data 已随 ch5xx-hal.zip 内嵌）。
+if (process.env.CH5XX_DATA_DIR && !ch5xxHalDir) {
+  console.error('[verify] CH5XX_DATA_DIR 需与 CH5XX_HAL_DIR 配套使用：缺省 ch5xx-data 已随 ch5xx-hal.zip 内嵌；单独更新数据请 npm run vendor:hal5xx 重新打包')
+  process.exit(2)
+}
+if (ch5xxHalDir && !fs.existsSync(path.join(ch5xxDataDir, 'data'))) {
+  console.error(`[verify] 缺少 ch5xx-data：${ch5xxDataDir}/data（ch5xx-hal build.rs 硬依赖；可用 CH5XX_DATA_DIR 显式指定）`)
+  process.exit(2)
+}
+// CLI 固定 vendor ZIP 模式（path 依赖）：异于锁定 rev 的覆盖对依赖无真实效用，
+// 只会污染 README/cube.json 的 rev 记录 → 明确报错（等于锁定 rev 时视为无操作放行）。
+if (process.env.CH32_HAL_REV && process.env.CH32_HAL_REV !== HAL_REV) {
+  console.error(`[verify] CH32_HAL_REV=${process.env.CH32_HAL_REV} 在 vendor 模式下无真实效用：HAL 源码由 public/vendor/ch32-hal.zip 锁定（rev ${HAL_REV}）。换 rev 请先 checkout 目标源码再 npm run vendor:hal -- --hal <dir> 重新打包；取消设置则用锁定 rev`)
+  process.exit(2)
+}
 
 if (!out) {
   console.error('缺少 --out 参数')
@@ -163,7 +189,7 @@ const config: ProjectConfig = {
   clock,
   peripherals: periState,
   features: { embassy: embassy || ble, debugPrint: true, ...(ble ? { ble: true } : {}) },
-  hal: { rev: halRev },
+  hal: { rev: HAL_REV },
   // --ble：features.ble=true + 可覆盖的设备名/地址/UUID（默认值用于快速回归）
   ...(ble
     ? {
@@ -181,7 +207,9 @@ const config: ProjectConfig = {
     : {}),
 }
 
-const result = generateProject(config, data)
+// 与正式导出同一份缺省选择（vendorHal=true）：vendor 派发由选择 + 后端推导，不嗅探 Cargo.toml 文本。
+const selection = { ...DEFAULT_SELECTION }
+const result = generateProject(config, data, selection)
 if (result.errors.length > 0) {
   console.error('生成期错误：')
   for (const e of result.errors) console.error(`  [${e.code}] ${e.message}`)
@@ -192,17 +220,7 @@ fs.mkdirSync(out, { recursive: true })
 for (const f of result.files) {
   const dest = path.join(out, f.path)
   fs.mkdirSync(path.dirname(dest), { recursive: true })
-  let content = f.content
-  // 非 vendor 模式（git 依赖）时可用本地 HAL 路径覆盖加速
-  if (isCh5xx) {
-    // ch5xx-hal：git 行 → 本地 path（缺省 ../reference/ch5xx-hal）
-    if (f.path === 'Cargo.toml' && fs.existsSync(path.join(ch5xxHalDir, 'Cargo.toml')) && content.includes('ch5xx-hal = { git = ')) {
-      content = content.replace(/ch5xx-hal = \{ git = "[^"]+", (?:rev = "[^"]+", )?/, `ch5xx-hal = { path = "${ch5xxHalDir}", `)
-    }
-  } else if (halDir && f.path === 'Cargo.toml' && content.includes('git = ')) {
-    content = content.replace(/ch32-hal = \{ git = "[^"]+", (?:rev = "[^"]+", )?/, `ch32-hal = { path = "${halDir}", `)
-  }
-  fs.writeFileSync(dest, content)
+  fs.writeFileSync(dest, f.content)
 }
 
 if (process.argv.includes('--clock-matrix')) {
@@ -266,7 +284,7 @@ if (process.argv.includes('--clock-matrix')) {
   if (adcCases.length) console.log(`[verify] ADC 采样时钟：${adcCases.length} 档`)
 }
 
-/** 解出 public/vendor/<zipName> 到 vendor/；BLE ZIP 与浏览器导出共用同一份路径校验。 */
+/** 解出 public/vendor/<zipName> 到 vendor/；HAL/BLE ZIP 均复用此路径校验（M20.0 与浏览器导出同源）。 */
 async function extractVendorZip(zipName: string, prefixes: string[], hint: string): Promise<void> {
   const zipPath = path.join(root, 'public/vendor', zipName)
   if (!fs.existsSync(zipPath)) {
@@ -289,38 +307,32 @@ async function extractVendorZip(zipName: string, prefixes: string[], hint: strin
   console.log(`[verify] vendor/${zipName.replace('.zip', '')}：${n} 个文件 ← public/vendor/${zipName}`)
 }
 
-// vendor 模式：把 HAL 源码放进 vendor/<hal>（ch5xx-hal 与浏览器导出一致）
-const cargoPath = path.join(out, 'Cargo.toml')
-if (isCh5xx) {
-  const cargoText = fs.existsSync(cargoPath) ? fs.readFileSync(cargoPath, 'utf8') : ''
-  if (cargoText.includes('path = "vendor/ch5xx-hal"') && fs.existsSync(path.join(ch5xxHalDir, 'Cargo.toml'))) {
-    fs.cpSync(ch5xxHalDir, path.join(out, 'vendor/ch5xx-hal'), {
-      recursive: true,
-      filter: (src) => !src.includes('/.git') && !src.includes('/target'),
-    })
-    console.log(`[verify] vendor/ch5xx-hal ← ${ch5xxHalDir}`)
-    // 兄弟数据目录：HAL build.rs 的硬依赖（../ch5xx-data/data）
-    if (fs.existsSync(path.join(ch5xxDataDir, 'data'))) {
-      fs.cpSync(ch5xxDataDir, path.join(out, 'vendor/ch5xx-data'), {
-        recursive: true,
-        filter: (src) => !src.includes('/.git') && !src.includes('/target'),
-      })
-      console.log(`[verify] vendor/ch5xx-data ← ${ch5xxDataDir}`)
-    } else {
-      console.error(`[verify] 缺少 ch5xx-data：${ch5xxDataDir}（ch5xx-hal build.rs 会失败）`)
-    }
-  }
-  // M19 19.4：BLE 工程内嵌 wchble + trouble-host。与浏览器导出共用 public/vendor/*.zip，
-  // 保证 CLI 与 Web 产物逐字节同源（先 npm run vendor:ble）。
-  if (cargoText.includes('path = "vendor/wchble"')) {
-    await extractVendorZip('wchble.zip', ['wchble/'], 'vendor:ble')
-    await extractVendorZip('trouble-host.zip', ['trouble-host/', 'host-macros/', 'm19-ecdh-job/'], 'vendor:ble')
-  }
-} else if (halDir && fs.existsSync(cargoPath) && fs.readFileSync(cargoPath, 'utf8').includes('path = "vendor/ch32-hal"')) {
-  fs.cpSync(halDir, path.join(out, 'vendor/ch32-hal'), {
+// vendor 派发（与浏览器 prepareExport 同源）：selection.vendorHal + 后端定 HAL zip，BLE 定 BLE zip。
+// 显式路径覆盖已在文件头部校验有效，此处直接复制；不再嗅探生成物文本。
+const copyOverride = (src: string, dest: string): void => {
+  fs.cpSync(src, path.join(out, dest), {
     recursive: true,
-    filter: (src) => !src.includes('/.git') && !src.includes('/target'),
+    // 按相对路径段精确比较：只排除 .git/target 目录本身，不误伤 .gitignore 等合法文件/父目录
+    filter: (s) => !path.relative(src, s).split(path.sep).some((seg) => seg === '.git' || seg === 'target'),
   })
-  console.log(`[verify] vendor/ch32-hal ← ${halDir}`)
+  console.log(`[verify] ${dest} ← ${src}（显式覆盖）`)
+}
+if (selection.vendorHal) {
+  if (isCh5xx && ch5xxHalDir) {
+    copyOverride(ch5xxHalDir, 'vendor/ch5xx-hal')
+    copyOverride(ch5xxDataDir, 'vendor/ch5xx-data') // HAL build.rs 兄弟目录硬依赖 ../ch5xx-data/data
+  } else if (isCh5xx) {
+    // zip 内同时含 ch5xx-hal/ 与 ch5xx-data/
+    await extractVendorZip('ch5xx-hal.zip', ['ch5xx-hal/', 'ch5xx-data/'], 'vendor:hal5xx')
+  } else if (halDir) {
+    copyOverride(halDir, 'vendor/ch32-hal')
+  } else {
+    await extractVendorZip('ch32-hal.zip', ['ch32-hal/'], 'vendor:hal')
+  }
+}
+// M19 19.4：BLE 工程内嵌 wchble + trouble-host，与浏览器导出共用 public/vendor/*.zip（先 npm run vendor:ble）。
+if (ble) {
+  await extractVendorZip('wchble.zip', ['wchble/'], 'vendor:ble')
+  await extractVendorZip('trouble-host.zip', ['trouble-host/', 'host-macros/', 'm19-ecdh-job/'], 'vendor:ble')
 }
 console.log(`[verify] ${chip}: ${result.files.length} 个文件 → ${out}`)

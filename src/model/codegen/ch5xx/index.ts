@@ -1,4 +1,4 @@
-// ch5xx-hal 后端入口（M17）：CH58x 系（CH582M 默认）独立代码生成管线。
+// ch5xx-hal 后端入口（M17/M20.2）：CH58x 系（CH582M 默认）独立代码生成管线。
 // 契约见 docs/CH5XX_BACKEND_CONTRACT.md（D1/D2/D4/D5/D6）；HAL 签名核对 reference/ch5xx-hal @ 875651b6
 // （rcc.rs / gpio.rs / uart.rs / spi.rs / i2c.rs / adc.rs / time.rs / embassy/mod.rs）。
 //
@@ -7,29 +7,29 @@
 // - 外设 API 换成 ch5xx-hal（Peri 句柄、UART rx/tx 顺序、SPI 全双工、I2C 无上拉、ADC 通道=GPIO 单例）；
 // - BLE 使用 wchble 和 Trouble 的协作式轮询入口；
 // - 生成期校验补齐 HAL 会返回 Err 的档（D5 五类 code）。
+// M20.2：USART/SPI/I2C/ADC 与 BLE 接入统一外设插件边界；诊断仍按原阶段排列
+// （GPIO 开漏 → USART/SPI/I2C → 外设时钟 → BLE 能力/计划 → 系统时钟）。
 import type { CodegenResult, CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import { checkConflicts } from '@/model/conflicts'
 import { derivePeripheralUsage } from '@/model/peripherals'
 import { renderCubeFile } from '../cubefile'
 import { withFileGroups } from '../fileGroup'
 import { render } from '../render'
+import { peripheralClockErrors } from '../clockValidation'
+import { collectPeripheralDiagnostics, renderPeripheralPlugins, type PeripheralCodegenContext } from '../peripheralPlugins'
 import * as T from './templates'
 import { renderSkeletonFiles, type Ch5xxTier } from './cargo'
 import { renderClock } from './clock'
 import { renderPins } from './pins'
-import { renderUsart } from './usart'
-import { renderSpi } from './spi'
-import { renderI2c } from './i2c'
-import { renderAdc } from './adc'
-import { renderBle } from './ble'
 import { renderCoreGenerated } from './core'
 import { renderCh5xxHtmlReport, renderReadme } from './readme'
+import { CH5XX_PERIPHERAL_PLUGINS, createCh5xxBlePlugin } from './plugins'
+import { planBle } from './ble'
 import {
   featureWarnings,
-  generationErrors,
+  gpioOpenDrainErrors,
   resolveClock,
 } from './derive'
-import type { PeriModule } from './derive'
 
 export { CH5XX_HAL_GIT, CH5XX_HAL_REV } from './halRev'
 
@@ -61,19 +61,16 @@ export function generateCh5xxProject(
     })
   }
 
-  // 2. 生成期错误（D5：UART/SPI/I2C/PLL + 开漏）
+  // 2. 生成期错误（D5）：外设诊断由插件 validate 提供，与 selection 无关；
+  //    顺序与迁移前一致：GPIO 开漏 → USART/SPI/I2C → 外设时钟 → BLE 能力/计划。
   const usages = derivePeripheralUsage(config, data)
-  errors.push(...generationErrors(config, data, usages))
-  // 2b. BLE（M19 19.4）：wchble + Trouble 单连接 Peripheral
-  if (ble && !data.peripherals.ble) {
-    errors.push({
-      code: 'BLE_BACKEND_UNSUPPORTED',
-      level: 'error',
-      message: `${data.chip.chip} 未声明 BLE 能力，不能导出 BLE 工程`,
-    })
-  }
-  const bleRender = ble ? renderBle(config) : null
-  if (bleRender?.error) errors.push(bleRender.error)
+  const context: PeripheralCodegenContext = { config, data, selection: sel, usages, embassy, base: '' }
+  errors.push(...gpioOpenDrainErrors(config, data))
+  errors.push(...collectPeripheralDiagnostics(CH5XX_PERIPHERAL_PLUGINS, context))
+  errors.push(...peripheralClockErrors(config, data, usages, 'ch5xx-hal'))
+  // BLE 计划在入口按当前导出算一次（关闭时传 null），validate/render 共用同一结果。
+  const blePlugin = createCh5xxBlePlugin(ble ? planBle(config) : null)
+  errors.push(...collectPeripheralDiagnostics([blePlugin], context))
 
   // 3. 时钟：普通与 BLE 入口共用系统时钟配方；BLE 板级初始化启用外部 32K。
   const clockPlan = {
@@ -84,15 +81,17 @@ export function generateCh5xxProject(
 
   if (errors.length > 0) return { files: [], errors }
 
+  // 4. 插件渲染（仅 enabled，顺序 USART → SPI → I2C → ADC → BLE）；BLE notes 转统一 warning 诊断。
+  const rendered = renderPeripheralPlugins([...CH5XX_PERIPHERAL_PLUGINS, blePlugin], context)
   const warnings = featureWarnings(config, { usages }).map((w) => w.message)
-  if (bleRender && bleRender.notes.length > 0) warnings.push(...bleRender.notes)
+  warnings.push(...rendered.diagnostics.map((d) => d.message))
   const files: GeneratedFile[] = []
   const modules: string[] = []
 
-  // 4. 骨架（Cargo/rust-toolchain/.cargo/build.rs/.gitignore + 可选 .vscode）
+  // 5. 骨架（Cargo/rust-toolchain/.cargo/build.rs/.gitignore + 可选 .vscode）
   files.push(...renderSkeletonFiles(config, data, sel, tier, ble))
 
-  // 5. 生成区
+  // 6. 生成区
   if (clockUsed) {
     files.push(renderClock(clockPlan))
     modules.push('clock')
@@ -101,26 +100,12 @@ export function generateCh5xxProject(
     files.push(renderPins(config, data))
     modules.push('pins')
   }
+  files.push(...rendered.files)
+  modules.push(...rendered.modules)
 
-  const peripherals: PeriModule[] = []
-  const addPeri = (m: PeriModule | null) => {
-    if (!m) return
-    files.push(m.file)
-    modules.push(m.module)
-    peripherals.push(m)
-  }
-  if (sel.usart) addPeri(renderUsart(usages))
-  if (sel.spi) addPeri(renderSpi(config, usages))
-  if (sel.i2c) addPeri(renderI2c(usages))
-  if (sel.adc) addPeri(renderAdc(usages))
-  if (bleRender) {
-    files.push(...bleRender.files)
-    modules.push('board', 'diag', 'ble', 'entropy')
-  }
+  files.push(renderCoreGenerated(config, data, sel, modules, rendered.fields))
 
-  files.push(renderCoreGenerated(config, data, sel, modules, peripherals))
-
-  // 6. main.rs（用户区，始终生成）
+  // 7. main.rs（用户区，始终生成）
   files.push({
     path: 'src/main.rs',
     content: render(T.MAIN_RS_TPL, {
@@ -130,10 +115,10 @@ export function generateCh5xxProject(
     }),
   })
 
-  // 7. cube.json（配置回读；halBackend/ble 字段随 config 原样序列化）
+  // 8. cube.json（配置回读；halBackend/ble 字段随 config 原样序列化）
   files.push(renderCubeFile(config))
 
-  // 8. README / HTML 报告
+  // 9. README / HTML 报告
   if (sel.readme) files.push(renderReadme(config, data, sel, embassy, files, warnings, ble))
   if (sel.htmlReport) files.push(renderCh5xxHtmlReport(config, data, sel, files, embassy))
 

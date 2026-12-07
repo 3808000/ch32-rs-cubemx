@@ -46,6 +46,8 @@ export type ConflictCode =
   | 'BLE_CONSOLE_IN_USE'
   | 'BLE_CLOCK_UNSUPPORTED'
   | 'BLE_BACKEND_UNSUPPORTED'
+  // M20.3：片内实例参数非法（类型/整数/边界/枚举），GUI 与 generateProject 共用
+  | 'PERIPHERAL_PARAM_INVALID'
 
 export interface Conflict {
   code: ConflictCode
@@ -53,4 +55,6 @@ export interface Conflict {
   message: string
   pins?: string[]
   peripheral?: string
+  /** M20.3：非法参数键（PERIPHERAL_PARAM_INVALID 关联）。 */
+  parameter?: string
 }

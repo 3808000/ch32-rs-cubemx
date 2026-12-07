@@ -898,3 +898,35 @@ V003/X035/V103/V203/V307/H417/CH582 逐芯片 fit 截图核：mux radio 列/step
 宿主回归（`RUST_TEST_THREADS=1`，作业槽是进程级单例）：`security_manager::tests::
 segmented_ecdh_completes_and_reports_once`、`segmented_ecdh_blocks_without_budget`、
 `connection_manager::tests::retains_rpa_when_bond_lookup_substitutes_public_identity`。
+
+## 22. CH32V203 独立看门狗（M20.3，2026-12-01）
+
+`ch32-hal` 固定在 `a0863ebcc1082f64e508b73d3b944f119b0db77b`。已逐字节核对正式导出包内的
+`src/wdg/iwdg.rs`、`src/rcc/mod.rs` 与该检出版本一致。
+
+- 构造为 `wdg::IndependentWatchdog::new(p.IWDG, timeout_us)`，持有 `Peri<'static, peripherals::IWDG>`。
+  构造函数只写预分频和重载值。应用在准备好后调用 `unleash()` 启动，再用 `pet()` 喂狗。
+- 对 CH32V203，锁定 HAL 的名义 LSI 是 40 kHz。最小预分频 4、最大 256，计数范围为 1–4096。
+  配置范围因此为整数 `100–26_214_400 µs`，默认 `1_000_000 µs`。HAL 向上取整计数，
+  应用应给 RC 时钟偏差和调度延迟预留余量。
+- 首个器件条目在 `data/devices/ch32v203c8t6/peripherals.json` 中声明 `onChip` 实例和 LSI 引用。
+  工程启用后由通用外设插件生成 `src/generated/iwdg.rs` 及 `Generated.iwdg`。
+- V203 的复位原因可由应用在启动时通过 `hal::pac::RCC.rstsckr().read().iwdgrstf()` 读取，
+  记录后用 `rstsckr().modify(|w| w.set_rmvf(true))` 清除。该调用已在锁定 HAL 上通过编译，
+  实板上的喂狗、停止喂狗和复位标志需要单独验收。
+- 本地软件验收通过 `tests/iwdgCodegen.test.ts`。浏览器验证了参数修正、代码预览和 ZIP 下载，
+  以正式导出包分别编译了原始工程以及应用调用启动、喂狗与复位标志读取的探针。
+
+### 2026-12-07 实板验收
+
+CH32V203C8T6 通过 WCH-Link 识别并烧录。烧录前两次读取完整的 64 KiB 程序 Flash，逐字节一致。
+验收固件烧录后也逐字节读回比对。工程使用锁定版 HAL 和 CubeMX 生成的 `Generated.iwdg`，
+超时配置为名义 1 秒。应用启动看门狗后每 200 ms 喂狗一次，共 20 次，随后停喂。
+
+| 轮次 | 起始 `RCC_RSTSCKR` | 停喂复位后的 `RCC_RSTSCKR` | 结果 |
+| --- | --- | --- | --- |
+| 烧录后启动 | `0x18000000` | `0x20000000` | 喂狗 20 次后停喂，`IWDGRSTF=1`，记录 1 次复位 |
+| WCH-Link 复位后复跑 | `0x10000000` | `0x20000000` | 喂狗 20 次后停喂，`IWDGRSTF=1`，记录 1 次复位 |
+
+固件在启动时读取复位寄存器并清除旧标志，用 `.uninit` RAM 保留喂狗次数和停喂阶段。
+两轮均在记录复位后进入空闲态。板上保留验收固件。

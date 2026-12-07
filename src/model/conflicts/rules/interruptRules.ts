@@ -73,7 +73,7 @@ export function runInterruptRules(ctx: ConflictContext): void {
       }
     }
     for (const [irq, peripheral] of required) {
-      // 芯片中断表里没有该 IRQ 时由 generationErrors 报 error，这里不重复
+      // 缺少该 IRQ 由异步生成校验拦截
       if (!known.has(irq.toUpperCase()) || enabled.has(irq.toUpperCase())) continue
       pushIrq(
         ctx,

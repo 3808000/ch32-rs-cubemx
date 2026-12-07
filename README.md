@@ -109,7 +109,7 @@ npm run verify:build -- --chip CH582M --ble --ble-name cube-ble-582 --ble-mac C2
 
 CH582M 唯一 SDK 为 ch5xx-hal。历史验证状态见 [ROADMAP M17](docs/ROADMAP.md)。
 
-可选环境变量：`CH32_HAL_DIR`（本地 ch32-hal 克隆，加速验证）、`CH32_HAL_REV`（覆盖锁定 rev）。首次构建需拉取依赖，耗时较长。
+构建验证默认使用与网页导出相同的 `public/vendor/` HAL 包。开发 HAL 时可用 `CH32_HAL_DIR` 或 `CH5XX_HAL_DIR` 显式指定本地源码，后者可用 `CH5XX_DATA_DIR` 指定器件数据。首次构建需拉取依赖。验证矩阵和导出快照更新方法见 [M20 导出基线](docs/M20_EXPORT_BASELINE.md)。
 
 ## 工程结构
 

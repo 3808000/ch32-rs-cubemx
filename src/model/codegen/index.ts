@@ -10,7 +10,9 @@ import { resolveHalBackend } from '@/model/halBackend'
 import { peripheralClockErrors } from './clockValidation'
 import { clockExportIssue, mergeClockConfig } from '@/model/clock'
 import { derivePeripheralUsage } from '@/model/peripherals'
-import { generationErrors } from './derive'
+import { asyncGenerationErrors } from './derive'
+import { collectPeripheralDiagnostics } from './peripheralPlugins'
+import { CH32_PERIPHERAL_PLUGINS } from './ch32PeripheralPlugins'
 import { renderSkeletonFiles } from './cargo'
 import { renderCoreGenerated } from './core'
 import { renderCubeFile } from './cubefile'
@@ -67,7 +69,10 @@ export function generateProject(
 
   // 2. 生成期错误：缺引脚/DMA 映射 → error 级 Conflict，阻止导出
   const usages = derivePeripheralUsage(config, data)
-  errors.push(...generationErrors(usages, config.features?.embassy ?? false, data))
+  const embassy = config.features?.embassy ?? false
+  // 缺引脚诊断走插件 validate（不因 selection 关闭）；异步 DMA/IRQ/容量全局检查保持原始排列
+  errors.push(...collectPeripheralDiagnostics(CH32_PERIPHERAL_PLUGINS, { config, data, selection: sel, usages, embassy, base: '' }))
+  errors.push(...asyncGenerationErrors(usages, embassy, data))
   // 3a. M16：仅显示时钟源（RM 低频域 LSI/LSE/CK32K）不可生成——Sw 枚举无对应值，阻止导出
   if (sel.clock) {
     errors.push(...peripheralClockErrors(config, data, usages, backend))
@@ -85,7 +90,6 @@ export function generateProject(
   }
   if (errors.length > 0) return { files: [], errors }
 
-  const embassy = config.features?.embassy ?? false
   const debugPrint = config.features?.debugPrint ?? false
 
   // 4. 双核芯片（ChipData.cores）→ workspace；单核芯片保持原有输出

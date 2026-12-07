@@ -2,8 +2,12 @@
 // 端到端编译验证：vite-node 跑浏览器同一份生成逻辑 → 临时目录 → cargo build。
 // 用法：npm run verify:build [-- --chip CH582M] [--embassy] [--ble [--clock32k lsi|lse]] [--hal-backend <id>] [--clock-matrix]
 //   CH582 默认走 ch5xx-hal；旧 ch58x-hal（含 --legacy-hal）已随 SDK 退役，传入即报错退出。
-// 环境变量：CH32_HAL_DIR / CH5XX_HAL_DIR（本地 HAL 路径，加速）、
-//           CH5XX_DATA_DIR（ch5xx-hal build.rs 的兄弟数据目录）、CH32_HAL_REV（覆盖锁定 rev）
+// M20.0：vendor HAL 默认解包 public/vendor/*.zip（与浏览器正式导出同一份字节），
+//        不自动取作者本机 reference 源码。
+// 环境变量（仅显式设置时生效，由 entry 前置校验：无效立即报错，不静默退回 ZIP）：
+//   CH32_HAL_DIR / CH5XX_HAL_DIR：本地 HAL 目录覆盖（复制进 vendor，加速）
+//   CH5XX_DATA_DIR：需与 CH5XX_HAL_DIR 配套；缺省取其兄弟目录（build.rs 硬依赖）
+//   CH32_HAL_REV：需等于锁定 rev（vendor 源码由 ZIP 锁定，异值无真实效用→报错）
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -17,7 +21,7 @@ function argOf(name, fallback) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback
 }
 
-// M14：默认 7 路（H417 未在默认列表，保持现状）；新增三芯片追加在既有顺序之后
+// 默认 6 芯片（H417 双核不在默认列表，--chip 显式指定）；M14 新增三芯片追加在既有顺序之后
 const chips = argOf('--chip', 'CH32V003F4P6,CH32V203C8T6,CH582M,CH32V103C8T6,CH32X035C8T6,CH32V307VCT6').split(',')
 const embassy = process.argv.includes('--embassy')
 const ble = process.argv.includes('--ble')
@@ -36,9 +40,7 @@ if (halBackendArg === 'ch58x-hal' || process.argv.includes('--hal-backend=ch58x-
   console.error('--hal-backend ch58x-hal 已移除：请迁移到 ch5xx-hal（或芯片默认后端）')
   process.exit(2)
 }
-const halDir = process.env.CH32_HAL_DIR ?? path.resolve(root, '../reference/ch32-hal')
-const hal5xxDir = process.env.CH5XX_HAL_DIR ?? path.resolve(root, '../reference/ch5xx-hal')
-const hal5xxDataDir = process.env.CH5XX_DATA_DIR ?? path.resolve(path.dirname(hal5xxDir), 'ch5xx-data')
+// HAL 路径/rev 覆盖直接经 env 继承传给 entry，由其在生成前统一校验（无效即 exit 2）。
 
 // cargo 1.98 会直接读取 git 全局的 http.proxy（不走 GIT_CONFIG_GLOBAL 覆盖）；
 // 本机代理可能并未运行——代理挂了时用「临时 HOME + 空 .gitconfig + CARGO_HOME 指回原位」
@@ -73,10 +75,6 @@ function proxyAlive(proxyUrl) {
     return false
   }
 }
-if (fs.existsSync(halDir)) env.CH32_HAL_DIR = halDir
-if (fs.existsSync(hal5xxDir)) env.CH5XX_HAL_DIR = hal5xxDir
-if (fs.existsSync(hal5xxDataDir)) env.CH5XX_DATA_DIR = hal5xxDataDir
-
 /** 读取 chip.json（缺失返回 null；生成阶段会先报未注册芯片）。 */
 function chipInfo(chip) {
   try {
@@ -122,14 +120,13 @@ for (const chip of chips) {
     continue
   }
 
-  // 2. cargo build（target 由 .cargo/config.toml 提供）
+  // 2. cargo build（target/build-std 均由生成的 .cargo/config.toml 提供；
+  //    V003 自定义 json target 已实测与 CLI --target 等效，无需芯片特判）
   // 双核芯片的生成结果是 Cargo workspace：根目录没有 target，必须走 xtask（逐个核在各自目录构建）
   const rootCargo = path.join(tmp, 'Cargo.toml')
   const isWorkspace = fs.existsSync(rootCargo) && /^\s*\[workspace\]/m.test(fs.readFileSync(rootCargo, 'utf8'))
-  const target = chip.toUpperCase().includes('V003') ? 'riscv32ec-unknown-none-elf.json' : undefined
   const args = isWorkspace ? ['xtask', 'build'] : ['build', '--release']
   if (ble) args.push('--locked')
-  if (!isWorkspace && target) args.push('--target', target)
   console.log(`[verify:build] cargo ${args.join(' ')}（首次需拉取依赖，可能数分钟）`)
   const build = spawnSync('cargo', args, { cwd: tmp, env: chipEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 900000 })
   if (build.status !== 0) {

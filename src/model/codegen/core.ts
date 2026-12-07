@@ -3,16 +3,14 @@
 import type { CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
 import type { PeripheralUsage } from '@/model/peripherals'
 import { gpioArgs, gpioCount } from './derive'
-import type { IrqBinding, ModField, PeriModule } from './derive'
+import type { IrqBinding, ModField } from './derive'
 import { render } from './render'
 import { renderClock } from './clock'
 import { renderPins } from './pins'
 import { renderExti } from './exti'
-import { renderUsart } from './usart'
-import { renderSpi } from './spi'
-import { renderI2c } from './i2c'
-import { renderAdc } from './adc'
 import { renderIrq } from './irq'
+import { renderPeripheralPlugins } from './peripheralPlugins'
+import { CH32_PERIPHERAL_PLUGINS } from './ch32PeripheralPlugins'
 import * as T from './templates'
 
 /**
@@ -52,17 +50,12 @@ export function renderCoreGenerated(
       modules.push('exti')
     }
   }
-  const addPeri = (m: PeriModule | null) => {
-    if (!m) return
-    files.push(m.file)
-    modules.push(m.module)
-    fields.push(...m.fields)
-    irqs.push(...m.irqs)
-  }
-  if (sel.usart) addPeri(renderUsart(config, usages, embassy, data, base))
-  if (sel.spi) addPeri(renderSpi(config, usages, embassy, data, base))
-  if (sel.i2c) addPeri(renderI2c(config, usages, embassy, data, base))
-  if (sel.adc) addPeri(renderAdc(config, usages, data, base))
+  // USART/SPI/I2C/ADC 走固定插件注册表（单核与 v3f 共用）；enabled 按 selection 门控，顺序与历史一致
+  const peri = renderPeripheralPlugins(CH32_PERIPHERAL_PLUGINS, { config, data, selection: sel, usages, embassy, base })
+  files.push(...peri.files)
+  modules.push(...peri.modules)
+  fields.push(...peri.fields)
+  irqs.push(...peri.irqs)
 
   // NVIC/PFIC：有启用中断时才生成 irq.rs，并在 mod.rs 的 init 中调用
   const irqFile = renderIrq(config, data, base)
