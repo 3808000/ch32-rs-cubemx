@@ -110,15 +110,18 @@ function isLibraryProject(value: unknown): value is LibraryProject {
   )
 }
 
-function readLibrary(): LibraryProject[] {
+function readLibrary(forWrite = false): LibraryProject[] {
   try {
     const raw = localStorage.getItem(KEY_LIBRARY)
-    if (!raw) return []
+    if (raw === null) return []
     const arr: unknown = JSON.parse(raw)
-    if (!Array.isArray(arr)) return []
-    // 过滤损坏条目；旧数据缺少 createdAt 时用 updatedAt 补齐（宽容读取）
+    if (!Array.isArray(arr) || (forWrite && !arr.every(isLibraryProject))) {
+      throw new Error('工程库条目无效')
+    }
+    // 展示时可过滤坏条目，写入前必须保证整份库都可读。
     return arr.filter(isLibraryProject).map((p) => ({ ...p, createdAt: p.createdAt ?? p.updatedAt }))
-  } catch {
+  } catch (error) {
+    if (forWrite) throw new Error(`无法安全更新工程库：${String(error)}`)
     return []
   }
 }
@@ -154,7 +157,7 @@ export function saveToLibrary(
 ): LibraryProject {
   const projectName = config.projectName.trim() || 'ch32-project'
   const id = libraryProjectId(config.chip, projectName)
-  const list = readLibrary()
+  const list = readLibrary(true)
   const existing = list.find((p) => p.id === id)
   if (existing && !options.overwrite) {
     throw new LibraryConflictError(`工程库中已存在「${projectName}」（${config.chip}）`)
@@ -181,7 +184,7 @@ export function saveToLibrary(
 export function renameLibrary(id: string, projectName: string): LibraryProject {
   const name = projectName.trim()
   if (!name) throw new Error('工程名称不能为空')
-  const list = readLibrary()
+  const list = readLibrary(true)
   const existing = list.find((p) => p.id === id)
   if (!existing) throw new Error('工程不存在或已被删除')
   if (name === existing.projectName) return existing
@@ -206,7 +209,7 @@ export function renameLibrary(id: string, projectName: string): LibraryProject {
 
 /** 从工程库删除一条（不影响当前打开的工程与最近工程列表）。 */
 export function removeLibrary(id: string): void {
-  writeLibrary(readLibrary().filter((p) => p.id !== id))
+  writeLibrary(readLibrary(true).filter((p) => p.id !== id))
 }
 
 // ---------- 桌面磁盘工程库（M10） ----------
@@ -267,7 +270,7 @@ function pathSeparator(path: string): string {
 export function joinFsPath(base: string, child: string): string {
   const cleanBase = (base ?? '').trim().replace(/[\\/]+$/, '')
   const cleanChild = (child ?? '').trim().replace(/^[\\/]+/, '')
-  if (!cleanBase) return cleanChild
+  if (!cleanBase) return base.startsWith('/') ? `/${cleanChild}` : cleanChild
   if (!cleanChild) return cleanBase
   const sep = pathSeparator(cleanBase)
   return `${cleanBase}${sep}${cleanChild}`
@@ -282,7 +285,7 @@ export function projectIndexPath(projectsRoot: string): string {
   if (!root) return INDEX_FILE_NAME
   const sep = pathSeparator(root)
   const slash = root.lastIndexOf(sep)
-  if (slash <= 0) return `${root}${sep}${INDEX_FILE_NAME}`
+  if (slash < 0) return `${root}${sep}${INDEX_FILE_NAME}`
   return `${root.slice(0, slash)}${sep}${INDEX_FILE_NAME}`
 }
 
@@ -392,13 +395,20 @@ function enqueueIndex<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function readProjectsIndex(): Promise<DiskProjectEntry[]> {
+  const root = await projectsRootNative()
+  let text: string
   try {
-    const root = await projectsRootNative()
-    return normalizeProjectIndex(JSON.parse(await readTextFileNative(projectIndexPath(root))))
-  } catch {
-    // 索引不存在/损坏：按空库处理（读取宽容；不影响新建）
-    return []
+    text = await readTextFileNative(projectIndexPath(root))
+  } catch (error) {
+    if (error === 'NOT_FOUND') return []
+    throw error
   }
+  const raw = JSON.parse(text)
+  const entries = Array.isArray(raw) ? raw : raw?.version === DISK_INDEX_VERSION && raw.entries
+  if (!Array.isArray(entries) || entries.some(item => !normalizeDiskEntry(item))) {
+    throw new Error('工程库索引损坏或版本不支持，已停止写入 projects.json')
+  }
+  return normalizeProjectIndex(entries)
 }
 
 async function writeProjectsIndex(entries: readonly DiskProjectEntry[]): Promise<void> {
@@ -420,30 +430,26 @@ export async function listRecentDisk(): Promise<DiskProjectEntry[]> {
   return selectRecentEntries(await listLibraryDisk())
 }
 
-/**
- * 记录/更新一条磁盘索引（保存 cube.json 后调用）：
- * 按 chip+name 生成 id，同目录旧条目被替换；新工程 lastOpened 置为当前时间。
- */
+/** 先检查索引，再在同一串行队列内写工程和索引。不同目录不能互相抢占同一条目。 */
 export async function saveProjectEntryDisk(
   config: ProjectConfig,
   dir: string,
-): Promise<DiskProjectEntry> {
-  return enqueueIndex(async () => {
+  writeConfig: () => Promise<void>,
+): Promise<void> {
+  await enqueueIndex(async () => {
     const entries = await readProjectsIndex()
     const now = Date.now()
     const name = config.projectName.trim() || 'ch32-project'
-    const existing =
-      entries.find((e) => e.dir === dir) ?? entries.find((e) => e.id === libraryProjectId(config.chip, name))
-    const entry: DiskProjectEntry = {
-      id: libraryProjectId(config.chip, name),
-      name,
-      chip: config.chip,
-      dir,
-      updatedAt: now,
-      lastOpened: existing?.lastOpened ?? now,
+    const id = libraryProjectId(config.chip, name)
+    if (entries.some(e => e.id === id && e.dir !== dir)) {
+      throw new LibraryConflictError(`工程库中已存在同名工程「${name}」，请选择其他名称`)
     }
+    const entry: DiskProjectEntry = {
+      id, name, chip: config.chip, dir, updatedAt: now,
+      lastOpened: entries.find(e => e.dir === dir)?.lastOpened ?? now,
+    }
+    await writeConfig()
     await writeProjectsIndex(mergeProjectIndexEntry(entries, entry))
-    return entry
   })
 }
 
@@ -467,7 +473,7 @@ export async function removeRecentDisk(id: string): Promise<void> {
   })
 }
 
-/** 重命名磁盘工程库条目（索引更新；cube.json 内 projectName 尽力同步，失败不阻塞）。 */
+/** 重命名磁盘工程库条目（工程文件写入成功后再更新索引）。 */
 export async function renameLibraryDisk(id: string, projectName: string): Promise<DiskProjectEntry> {
   const name = projectName.trim()
   if (!name) throw new Error('工程名称不能为空')
@@ -487,32 +493,22 @@ export async function renameLibraryDisk(id: string, projectName: string): Promis
       name,
       updatedAt: Date.now(),
     }
+    const path = joinFsPath(existing.dir, 'cube.json')
+    const raw = JSON.parse(await readTextFileNative(path))
+    if (raw?.version !== 1 || raw.chip !== existing.chip) throw new Error('磁盘工程已变化，请重新打开')
+    await writeTextFileNative(path, JSON.stringify({ ...raw, projectName: name }, null, 2))
     await writeProjectsIndex(mergeProjectIndexEntry(entries, updated))
-    await rewriteProjectName(existing.dir, name)
     return updated
   })
 }
 
-/** 尽力把 cube.json 内的 projectName 改成新名称（文件缺失/损坏时忽略）。 */
-async function rewriteProjectName(dir: string, projectName: string): Promise<void> {
-  try {
-    const path = joinFsPath(dir, 'cube.json')
-    const raw: unknown = JSON.parse(await readTextFileNative(path))
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return
-    const config = { ...(raw as Record<string, unknown>), projectName }
-    await writeTextFileNative(path, JSON.stringify(config, null, 2))
-  } catch {
-    /* cube.json 不可读时保持原样：索引重命名仍生效 */
-  }
-}
-
-/** 删除磁盘工程：先递归删目录（Rust 侧路径守卫），成功后再移除索引条目。 */
-export async function removeLibraryDisk(id: string): Promise<void> {
-  const existing = (await listLibraryDisk()).find((e) => e.id === id)
-  if (!existing) return
-  await removeDirNative(existing.dir)
+/** 删除与保存共用队列，防止删除途中有保存任务重新创建目录。 */
+export async function removeLibraryDisk(id: string, expectedDir: string): Promise<void> {
   await enqueueIndex(async () => {
     const entries = await readProjectsIndex()
-    await writeProjectsIndex(entries.filter((e) => e.id !== id))
+    const existing = entries.find(e => e.id === id)
+    if (!existing || existing.dir !== expectedDir) throw new Error('工程目录已变化，请刷新工程库')
+    await removeDirNative(existing.dir)
+    await writeProjectsIndex(entries.filter(e => e.id !== id))
   })
 }

@@ -114,3 +114,57 @@ describe('导出清单（manifest）', () => {
     expect(parseManifest(JSON.stringify({ version: 1 }))).toBeNull()
   })
 })
+
+describe('parseManifest 不信任清单加固（M21.1）', () => {
+  const valid = { path: 'src/generated/pins.rs', group: 'generated', sha256: 'a'.repeat(64) }
+  const base = {
+    version: 1,
+    generator: { name: 'g', version: '1' },
+    timestamp: '2026-12-16T00:00:00.000Z',
+    configHash: 'c',
+    files: [valid],
+  }
+
+  it('丢弃非法条目：路径穿越 / 绝对路径 / 盘符 / 非法组 / 非法哈希 / 空路径', () => {
+    const m = parseManifest(JSON.stringify({
+      ...base,
+      files: [
+        valid,
+        { ...valid, path: '../evil.rs' },
+        { ...valid, path: '/abs.rs' },
+        { ...valid, path: 'C:/evil.rs' },
+        { ...valid, path: 'a/../b.rs' },
+        { ...valid, path: '' },
+        { ...valid, group: 'root' },
+        { ...valid, sha256: 'xyz' },
+        { ...valid, sha256: 42 },
+        { path: 'src/generated/ok.rs', group: 'generated' }, // 缺 sha256
+      ],
+    }))
+    expect(m?.files).toEqual([valid])
+  })
+
+  it('重复路径只保留第一条', () => {
+    const m = parseManifest(JSON.stringify({
+      ...base,
+      files: [valid, { ...valid, sha256: 'b'.repeat(64) }],
+    }))
+    expect(m?.files).toEqual([valid])
+  })
+
+  it('反斜杠路径归一化为正斜杠', () => {
+    const m = parseManifest(JSON.stringify({
+      ...base,
+      files: [{ ...valid, path: 'src\\generated\\pins.rs' }],
+    }))
+    expect(m?.files[0].path).toBe('src/generated/pins.rs')
+  })
+
+  it('缺 generator / timestamp / configHash → 视为损坏返回 null', () => {
+    for (const key of ['generator', 'timestamp', 'configHash'] as const) {
+      const broken: Record<string, unknown> = { ...base }
+      delete broken[key]
+      expect(parseManifest(JSON.stringify(broken))).toBeNull()
+    }
+  })
+})

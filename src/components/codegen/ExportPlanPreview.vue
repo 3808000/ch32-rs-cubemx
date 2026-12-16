@@ -8,7 +8,7 @@ import type { ExportPlanSummary } from '@/services/exportPlan'
 const props = defineProps<{
   plan: ExportPlanEntry[]
   summary: ExportPlanSummary
-  /** 目标目录是否可读；false 表示退化为全量写入 */
+  /** 目标目录是否可读；false 时目录导出被中止（引导改用 ZIP） */
   readable: boolean
   /** 是否读到上次导出 manifest */
   manifestFound?: boolean
@@ -17,6 +17,7 @@ const props = defineProps<{
 const creates = computed(() => props.plan.filter((e) => e.action === 'create'))
 const updates = computed(() => props.plan.filter((e) => e.action === 'update'))
 const deletes = computed(() => props.plan.filter((e) => e.action === 'delete'))
+const obsolete = computed(() => props.plan.filter((e) => e.obsolete === true))
 const writes = computed(() => [...creates.value, ...updates.value])
 const conflictCount = computed(() => props.summary.conflict)
 </script>
@@ -25,10 +26,10 @@ const conflictCount = computed(() => props.summary.conflict)
   <div class="plan-preview">
     <el-alert
       v-if="!readable"
-      type="warning"
+      type="error"
       :closable="false"
       show-icon
-      title="无法读取目标目录内容，将退化为全量写入：无法检测冲突，也不会保留已有的 project_file / vendor 文件。"
+      title="无法读取目标目录内容：已中止目录导出以保护已有文件。请检查目录读取权限后重试，或改用 ZIP 归档导出。"
       class="plan-alert"
     />
     <div class="plan-summary">
@@ -37,14 +38,22 @@ const conflictCount = computed(() => props.summary.conflict)
       <el-tag type="danger" effect="plain">删除 {{ summary.delete }}</el-tag>
       <el-tag type="info" effect="plain">保留 {{ summary.unchanged }}</el-tag>
       <el-tag type="warning" effect="plain">冲突 {{ conflictCount }}</el-tag>
+      <el-tag v-if="obsolete.length > 0" type="warning" effect="plain">
+        过期手改 {{ obsolete.length }}
+      </el-tag>
     </div>
     <p v-if="!manifestFound && readable" class="plan-hint">
-      目标目录没有上次导出清单：已有且内容不同的文件会按冲突处理（默认跳过，不覆盖）。
+      目标目录没有有效清单。已有且内容不同的文件会按冲突处理，请核对选择的策略。
     </p>
     <p v-else-if="conflictCount > 0" class="plan-hint">
-      冲突文件默认跳过；请在下方向导中逐个选择处理方式后再确认写入。
+      过期手改文件默认保留，不会随冲突策略批量删除。请逐项确认后再写入。
     </p>
 
+    <el-collapse v-if="obsolete.length > 0" class="plan-collapse">
+      <el-collapse-item :title="`过期手改文件（${obsolete.length}，本次不再生成，默认保留）`" name="obsolete">
+        <code v-for="item in obsolete" :key="item.path" class="plan-path">{{ item.path }}</code>
+      </el-collapse-item>
+    </el-collapse>
     <el-collapse v-if="deletes.length > 0" class="plan-collapse">
       <el-collapse-item :title="`将删除的生成文件（${deletes.length}，仅 generated 组）`" name="delete">
         <code v-for="item in deletes" :key="item.path" class="plan-path">{{ item.path }}</code>

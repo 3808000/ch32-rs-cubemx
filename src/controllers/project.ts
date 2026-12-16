@@ -20,7 +20,31 @@ import { resolveHalBackend } from '@/model/halBackend'
 import { mergeClockConfig, presetToConfig } from '@/model/clock'
 import { checkConflicts } from '@/model/conflicts'
 import { HAL_REV } from '@/model/codegen/halRev'
-import { loadProject, saveProject } from '@/services/projectStorage'
+import {
+  createDiskProject, readDiskProject, restoreProject, saveProject, saveProjectToDisk,
+  type ProjectFile,
+} from '@/services/projectStorage'
+import { isDesktopApp } from '@/services/desktop'
+import { getRecent, listRecentDisk, touchRecent, touchRecentDisk } from '@/services/recentProjects'
+import { parseProjectFile, readFileAsText } from '@/services/projectFile'
+
+type ProjectRequest =
+  | { kind: 'new'; chip: string; name: string; location?: string }
+  | { kind: 'disk'; dir: string; id?: string }
+  | { kind: 'file'; file: File }
+  | { kind: 'recent'; id: string }
+  | { kind: 'config'; config: ProjectConfig }
+
+function blankProject(chip: string, name: string): ProjectConfig {
+  if (!name.trim()) throw new Error('工程名不能为空')
+  const data = getDeviceData(chip)
+  return {
+    version: 1, chip, projectName: name.trim(), halBackend: data.chip.halBackend,
+    pins: [], groups: [], naming: { prefix: '' }, peripherals: {}, interrupts: [], dma: [],
+    clock: mergeClockConfig(data.clock), features: { embassy: false, debugPrint: true },
+    hal: { rev: HAL_REV }, unlockedPins: [],
+  }
+}
 
 export type ViewId = 'home' | 'pinout' | 'clock' | 'peripherals' | 'project-settings'
 
@@ -60,6 +84,10 @@ interface ProjectState {
   activeView: ViewId | null
   /** 当前打开的外设对象页（null = Peripherals 概览/列表）。M2 对象标签页。 */
   activePeripheralId: string | null
+  sessionId: number
+  revision: number
+  switching: boolean
+  projectFile: ProjectFile | null
   dirty: boolean
   lastSavedAt: number | null
   lastExportSnapshot: Record<string, string> | null
@@ -89,6 +117,10 @@ export const useProjectStore = defineStore('project', {
     openViews: ['home'],
     activeView: 'home',
     activePeripheralId: null,
+    sessionId: 0,
+    revision: 0,
+    switching: false,
+    projectFile: null,
     dirty: false,
     lastSavedAt: null,
     lastExportSnapshot: null,
@@ -145,6 +177,7 @@ export const useProjectStore = defineStore('project', {
 
   actions: {
     markDirty() {
+      this.revision++
       this.dirty = true
     },
 
@@ -411,13 +444,81 @@ export const useProjectStore = defineStore('project', {
       this.markDirty()
     },
 
-    /** 导入已解析的工程配置：切芯片 → 载入 → 跳到 Pinout（文件导入/拖拽共用）。 */
-    openConfig(cfg: ProjectConfig) {
-      // 先 switchDevice 清理旧芯片状态，再 loadConfig 写入文件内容
-      this.switchDevice(cfg.chip)
-      this.loadConfig(cfg)
+    /** 所有交互入口都在旧工程保存完成后才读取或创建目标。 */
+    async switchProject(request: ProjectRequest) {
+      if (this.switching) throw new Error('正在切换工程，请稍候')
+      this.switching = true
+      const { sessionId, revision } = this
+      try {
+        if (this.projectOpened && this.dirty && !await this.save()) {
+          throw new Error('当前工程尚未保存，已取消切换')
+        }
+        let config: ProjectConfig
+        let file: ProjectFile | null = null
+        if (request.kind === 'recent' && isDesktopApp()) {
+          const id = request.id
+          const entry = (await listRecentDisk()).find(e => e.id === id)
+          if (!entry) throw new Error('最近工程已被移除')
+          request = { kind: 'disk', dir: entry.dir, id }
+        }
+        if (request.kind === 'new') {
+          config = blankProject(request.chip, request.name)
+          if (isDesktopApp()) file = await createDiskProject(config, request.location ?? '')
+        } else if (request.kind === 'disk') {
+          const source = await readDiskProject(request.dir)
+          config = source.config
+          file = source.file
+        } else if (request.kind === 'file') {
+          const result = parseProjectFile(await readFileAsText(request.file))
+          if ('error' in result) throw new Error(result.error)
+          config = result.config
+        } else {
+          // 在保存旧工程之后读取最近项，避免打开保存前的旧版本。
+          const snapshot = request.kind === 'recent' ? getRecent(request.id)?.config : request.config
+          if (!snapshot) throw new Error('最近工程已被移除')
+          const result = parseProjectFile(JSON.stringify(snapshot))
+          if ('error' in result) throw new Error(result.error)
+          config = result.config
+        }
+        if (sessionId !== this.sessionId || revision !== this.revision) {
+          throw new Error('等待期间当前工程已改变，未切换工程')
+        }
+        this.openConfig(config, file)
+        if (request.kind === 'disk' && request.id) {
+          try {
+            await touchRecentDisk(request.id)
+          } catch (error) {
+            this.notify(`工程已打开，更新最近列表失败：${String(error)}`, 'warning')
+          }
+        }
+        this.notify(`已${request.kind === 'new' ? '创建' : '打开'} ${config.projectName}（${config.chip}）`)
+      } finally {
+        this.switching = false
+      }
+    },
+
+    /** 只在目标已准备好时提交会话。独立配置永远不继承旧目录。 */
+    openConfig(cfg: ProjectConfig, file: ProjectFile | null = null) {
+      this.loadConfig(JSON.parse(JSON.stringify(cfg)))
+      this.projectFile = file
+      this.lastExportSnapshot = null
+      this.lastSavedAt = null
+      this.openViews = ['home']
       this.setView('pinout')
-      this.notify(`已导入 ${cfg.projectName}（${cfg.chip}）`, 'info')
+      this.sessionId++
+      this.rememberProject()
+    },
+
+    rememberProject() {
+      try {
+        saveProject(this.config, this.projectFile)
+        if (!this.projectFile) touchRecent(this.config)
+        return true
+      } catch (error) {
+        this.notify(`本地快照保存失败：${String(error)}`, 'warning')
+        if (!this.projectFile) this.dirty = true
+        return !!this.projectFile
+      }
     },
 
     /** 导入工程配置（兼容缺省字段）。 */
@@ -447,50 +548,48 @@ export const useProjectStore = defineStore('project', {
       this.selectedPin = null
       this.activePeripheralId = null
       this.dirty = false
-      this.lastSavedAt = Date.now()
+      this.revision++
       this.projectOpened = true
     },
 
     switchDevice(chip: string) {
-      // 新建/切换芯片时显式写默认后端；未声明后端的芯片（ch32）不写（保持 cube.json 不变）。
-      // 同芯片再次「新建工程」也要回到默认，故赋值放在提前返回之前。
-      const chipData = getDeviceData(chip)
-      this.halBackend = chipData.chip.halBackend ?? undefined
-      this.pinOverwriteHistory = []
-      if (chip === this.chip) return
-      this.chip = chip
-      this.assignments = []
-      this.groups = []
-      this.peripherals = {}
-      this.interrupts = []
-      this.dma = []
-      this.conflictPolicy = { mode: 'safe' }
-      this.clock = null
-      // BLE 与芯片后端耦合：换芯片回到缺省配置并关闭开关
-      this.ble = { ...DEFAULT_BLE_CONFIG }
-      this.features = { ...this.features, ble: false }
-      this.unlocked = []
-      this.selectedPin = null
-      this.activePeripheralId = null
+      const opened = this.projectOpened
+      this.loadConfig(blankProject(chip, this.projectName))
+      this.projectOpened = opened
+      this.projectFile = null
+      this.lastSavedAt = null
+      this.lastExportSnapshot = null
+      this.sessionId++
       this.markDirty()
     },
 
-    /** 保存到 localStorage（IO 经 projectStorage 服务）。 */
-    save() {
+    /** 快照与目标在入队前固定，只有仍属当前工程、当前版本的成功写入才能清脏。 */
+    async save(newName?: string): Promise<boolean> {
+      if (!this.projectOpened) return false
+      const { sessionId, revision, projectFile } = this
       try {
-        saveProject(this.config)
+        if (projectFile) {
+          const snapshot: ProjectConfig = JSON.parse(JSON.stringify(this.config))
+          if (newName) snapshot.projectName = newName
+          await saveProjectToDisk(snapshot, projectFile)
+        }
+        if (sessionId !== this.sessionId || revision !== this.revision) return false
+        // 仅在写入成功后提交标题，失败时不污染原工程及撤回栈。
+        if (newName && this.projectName !== newName) this.setProjectName(newName)
+        if (!this.rememberProject()) return false
         this.dirty = false
         this.lastSavedAt = Date.now()
-      } catch (e) {
-        this.notify(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+        return true
+      } catch (error) {
+        if (sessionId === this.sessionId) this.notify(`保存失败：${String(error)}`, 'error')
+        return false
       }
     },
 
-    /** 从 localStorage 恢复。返回是否恢复成功。 */
     restore(): boolean {
-      const cfg = loadProject()
-      if (!cfg) return false
-      this.loadConfig(cfg)
+      const source = restoreProject()
+      if (!source) return false
+      this.openConfig(source.config, source.file)
       return true
     },
 

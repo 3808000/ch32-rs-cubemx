@@ -16,7 +16,7 @@ const unreadLabel = computed(() => (props.unreadNotifications > 99 ? '99+' : Str
 
 <template>
   <footer class="statusbar">
-    <button class="save-state" :class="{ dirty: store.dirty }" @click="store.save()">
+    <button class="save-state" :disabled="!store.projectOpened" :class="{ dirty: store.dirty }" @click="store.save()">
       <el-icon :size="12">
         <WarningFilled v-if="store.dirty" />
         <Check v-else />

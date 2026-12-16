@@ -3,12 +3,17 @@
 use base64::Engine;
 use std::path::{Path, PathBuf};
 
+mod fs_guard;
+
 #[derive(serde::Deserialize)]
 struct FileEntry {
     /// 相对导出根目录的路径（'a/b/c.rs'）
     path: String,
     /// 文件内容（base64）
     contents: String,
+    /// 是否使用 create_new 独占创建（目标已存在时失败）
+    #[serde(default, rename = "createNew", alias = "create_new")]
+    create_new: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -23,14 +28,6 @@ fn decode(contents: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD
         .decode(contents)
         .map_err(|e| format!("base64 解码失败：{e}"))
-}
-
-fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let rel = rel.replace('\\', "/");
-    if rel.starts_with('/') || rel.split('/').any(|s| s == ".." || s.is_empty()) {
-        return Err(format!("非法导出路径：{rel}"));
-    }
-    Ok(root.join(rel))
 }
 
 /// 校验用户选择的导出根目录：拒绝含 `..` 的路径，且必须已存在为目录。
@@ -49,27 +46,33 @@ fn existing_root(root: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 fn write_file(path: String, contents: String) -> Result<(), String> {
     let bytes = decode(&contents)?;
-    if let Some(parent) = Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
-    }
-    std::fs::write(&path, bytes).map_err(|e| format!("写入失败：{e}"))
+    fs_guard::write_atomic(Path::new(&path), &bytes)
+}
+
+/// 独占创建单个文件（create_new）：已存在（含符号链接）时失败。
+#[tauri::command]
+fn create_text_file(path: String, contents: String) -> Result<(), String> {
+    let bytes = decode(&contents)?;
+    fs_guard::create_new_file(Path::new(&path), &bytes)
 }
 
 /// 把整份生成结果写入用户选择的目录（桌面端替代 File System Access API）。
 #[tauri::command]
 fn write_files(root: String, files: Vec<FileEntry>) -> Result<usize, String> {
-    let root = PathBuf::from(&root);
-    let mut written = 0usize;
+    let root = existing_root(&root)?;
+    let mut decoded: Vec<(String, Vec<u8>, bool)> = Vec::with_capacity(files.len());
     for f in &files {
-        let dest = safe_join(&root, &f.path)?;
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
-        }
-        std::fs::write(&dest, decode(&f.contents)?)
-            .map_err(|e| format!("写入 {} 失败：{e}", f.path))?;
-        written += 1;
+        decoded.push((f.path.clone(), decode(&f.contents)?, f.create_new));
     }
-    Ok(written)
+    let writes: Vec<fs_guard::RootWrite<'_>> = decoded
+        .iter()
+        .map(|(path, bytes, create_new)| fs_guard::RootWrite {
+            rel: path.as_str(),
+            bytes: bytes.as_slice(),
+            create_new: *create_new,
+        })
+        .collect();
+    fs_guard::write_root_files(&root, &writes)
 }
 
 /// 递归收集目录下的普通文件（跳过 target/、.git/ 与符号链接）。
@@ -124,12 +127,7 @@ fn read_folder(root: String) -> Result<Vec<ReadFileEntry>, String> {
 #[tauri::command]
 fn remove_file(root: String, path: String) -> Result<(), String> {
     let root = existing_root(&root)?;
-    let dest = safe_join(&root, &path)?;
-    match std::fs::remove_file(&dest) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("删除 {path} 失败：{e}")),
-    }
+    fs_guard::remove_root_file(&root, &path)
 }
 
 /// 工程库根目录：`$HOME/.config/ch32-rs-cubemx/projects`（不存在则创建）。
@@ -151,14 +149,10 @@ fn projects_root() -> Result<String, String> {
     Ok(projects_root_path()?.to_string_lossy().to_string())
 }
 
-/// 读取 UTF-8 文本文件（工程库 cube.json）；不存在时返回清晰错误。
+/// 读取 UTF-8 文本文件（工程库 cube.json）；仅文件缺失时返回字符串 NOT_FOUND。
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
-    let file = PathBuf::from(&path);
-    if !file.is_file() {
-        return Err(format!("文件不存在：{path}"));
-    }
-    std::fs::read_to_string(&file).map_err(|e| format!("读取文件失败：{path}：{e}"))
+    fs_guard::read_text_file(Path::new(&path))
 }
 
 /// 递归删除工程目录。路径守卫：必须严格位于工程库根目录之下，防止误删用户目录。
@@ -188,6 +182,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             write_file,
+            create_text_file,
             write_files,
             read_folder,
             remove_file,

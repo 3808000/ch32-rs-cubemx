@@ -23,13 +23,13 @@ export interface GenerationReportData {
   skipped: number
   backedUp: number
   manifestWritten: boolean
-  /** 逐文件动作（目录导出来自 inspect plan；ZIP 全部为 create） */
+  /** 逐文件动作（目录导出来自实际执行结果；ZIP 全部为 create） */
   files: GenerationReportFile[]
   /** 目录导出的 plan 摘要；ZIP 按写入文件数填充 */
   summary?: ExportPlanSummary
   /** 导出前检查中用户已确认的警告 */
   warnings?: string[]
-  /** 附加提示（如目标目录不可读） */
+  /** 附加提示（如 HTML 报告说明；不可读目录已中止导出，不会进入报告） */
   notes?: string[]
 }
 </script>
@@ -173,7 +173,7 @@ function formatElapsed(ms: number): string {
 
     <div class="gr-files">
       <div class="gr-files-head">
-        <span class="gr-files-title">文件明细（按 action 分组）</span>
+        <span class="gr-files-title">实际文件变更</span>
         <span v-if="report.files.length > 0" class="gr-files-count">共 {{ report.files.length }} 个</span>
       </div>
       <p v-if="groups.length === 0" class="gr-empty">没有文件明细</p>
@@ -194,7 +194,7 @@ function formatElapsed(ms: number): string {
         </el-collapse-item>
       </el-collapse>
       <p class="gr-hint">
-        逐文件 action 为导出计划的判定结果；冲突项按最终决议执行，实际写入/跳过/备份数量以上方计数为准。
+        上方计划展示预览时的差异。明细按实际执行结果分组，跳过的文件列为保留。
       </p>
     </div>
   </div>

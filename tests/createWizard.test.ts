@@ -56,11 +56,17 @@ describe('storagePreview：存储位置与自动路径', () => {
     expect(preview.note).toContain('不上传')
   })
 
-  it('桌面端分支：文案诚实标注磁盘工程库待后续里程碑', () => {
+  it('桌面未绑定时仅保存本机快照', () => {
     const preview = storagePreview(true, 'my-project')
     expect(preview.location).toContain('WebView')
-    expect(preview.note).toContain('桌面端磁盘工程库待后续里程碑')
+    expect(preview.note).toContain('不会修改导入的文件')
     expect(preview.path).toBe('localStorage://ch32-rs-cubemx/project/my-project')
+  })
+
+  it('绑定后展示实际目录，改名不会重新推算目录', () => {
+    const preview = storagePreview(true, 'new-name', '/projects/original')
+    expect(preview.location).toBe('/projects/original')
+    expect(preview.path).toBe('/projects/original/cube.json')
   })
 
   it('名称为空时路径显示 <name> 占位', () => {

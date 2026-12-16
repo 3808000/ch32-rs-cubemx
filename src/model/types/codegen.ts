@@ -94,6 +94,8 @@ export type ExportAction = 'unchanged' | 'create' | 'update' | 'delete' | 'confl
 export type ConflictResolution = 'skip' | 'overwrite' | 'backup' | 'base-merge'
 
 export interface ExportPlanEntry {
+  /** 过期且已被用户修改，须逐文件明确确认才可删除。 */
+  obsolete?: boolean
   path: string
   group: FileGroup
   action: ExportAction

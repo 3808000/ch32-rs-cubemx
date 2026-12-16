@@ -16,12 +16,12 @@ import PeripheralsView from './views/PeripheralsView.vue'
 import ProjectSettingsView from './views/ProjectSettingsView.vue'
 import { useProjectStore } from '@/controllers/project'
 import { HAL_REV } from '@/model/codegen/halRev'
-import { parseProjectFile, readFileAsText, downloadProjectFile } from '@/services/projectFile'
-import { touchRecent, getRecent } from '@/services/recentProjects'
-import { startAutosave } from '@/services/projectStorage'
+import { downloadProjectFile } from '@/services/projectFile'
+import { useProjectAutosave } from '@/components/common/useProjectAutosave'
 import { useHistory } from '@/components/common/useHistory'
 
 const store = useProjectStore()
+useProjectAutosave()
 // 全局 Undo/Redo（M6）：全应用只在此挂载一次（每次调用都会新建独立栈）；
 // 快捷键 Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 由 composable 内部注册，按钮经 AppShell 展示。
 const { canUndo, canRedo, undo, redo } = useHistory()
@@ -165,42 +165,26 @@ async function onDrop(e: DragEvent) {
   draggingFile.value = false
   const file = e.dataTransfer?.files[0]
   if (!file) return
-  try {
-    const result = parseProjectFile(await readFileAsText(file))
-    if ('error' in result) {
-      ElMessage.error(result.error)
-      return
-    }
-    store.openConfig(result.config)
-    touchRecent(result.config)
-    ElMessage.success(`已导入 ${result.config.projectName}（${result.config.chip}）`)
-  } catch (err) {
-    ElMessage.error(`读取工程配置失败：${err instanceof Error ? err.message : String(err)}`)
-  }
+  await importProjectFile(file)
 }
 
 onMounted(() => {
-  // M10：恢复成功 = 已打开工程，回到 Pinout 旧 UX；无存档则保持 Home 空态
-  // （restore 内部 loadConfig 已置 projectOpened，故此处 setView 不会被守卫拦下）。
-  if (store.restore()) store.setView('pinout')
-  // 应用级自动保存（M4.1）：dirty 变化 2s 防抖写 localStorage；服务层幂等，HomeView 重复挂载无副作用。
-  startAutosave(
-    () => store.config,
-    () => store.dirty,
-    { onSaved: (at) => { store.dirty = false; store.lastSavedAt = at } },
-  )
+  store.restore()
 })
 
-function onMenu(key: string) {
+async function onMenu(key: string) {
   // Project 菜单
   if (key === 'new-mcu') store.setView('home')
   else if (key === 'open-file') openFilePicker()
-  else if (key === 'save') { store.save(); touchRecent(store.config) }
+  else if (key === 'save') await store.save()
   else if (key === 'save-as') downloadProjectFile(store.config)
   else if (key === 'project-settings') store.setView('project-settings')
   else if (key.startsWith('open-recent:')) {
-    const r = getRecent(key.slice('open-recent:'.length))
-    if (r) { store.openConfig(r.config); touchRecent(r.config) }
+    try {
+      await store.switchProject({ kind: 'recent', id: key.slice('open-recent:'.length) })
+    } catch (error) {
+      ElMessage.error(String(error))
+    }
   }
   // View / Help / 其它
   else if (key === 'help' || key === 'about') showAbout.value = true
@@ -217,13 +201,13 @@ async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) await importProjectFile(file)
+}
+
+async function importProjectFile(file: File) {
   try {
-    const result = parseProjectFile(await readFileAsText(file))
-    if ('error' in result) { ElMessage.error(result.error); return }
-    store.openConfig(result.config)
-    touchRecent(result.config)
-    ElMessage.success(`已导入 ${result.config.projectName}（${result.config.chip}）`)
+    await store.switchProject({ kind: 'file', file })
+    ElMessage.success(`已导入 ${store.projectName}（${store.chip}）`)
   } catch (err) {
     ElMessage.error(`读取工程配置失败：${err instanceof Error ? err.message : String(err)}`)
   }
@@ -232,8 +216,7 @@ async function onFileChange(e: Event) {
 function onKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key === 's') {
     e.preventDefault()
-    store.save()
-    touchRecent(store.config)
+    void store.save()
   }
   if (e.key === '?' && !(e.target instanceof HTMLInputElement)) {
     showShortcuts.value = !showShortcuts.value
