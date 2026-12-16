@@ -4,11 +4,11 @@
 import { computed, ref } from 'vue'
 import WorkspaceHeader from '@/components/peripherals/WorkspaceHeader.vue'
 import { useProjectStore } from '@/controllers/project'
-import { categoryOfPeripheral } from '@/model/device'
 import { derivePeripheralUsage } from '@/model/peripherals'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import BleWorkspaceView from './BleWorkspaceView.vue'
 import PeripheralConfigCard from '@/components/PeripheralConfigCard.vue'
+import { peripheralCategoryLabel } from '@/components/peripherals/labels'
 import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import type { PeripheralConfigCardApi } from '@/components/peripherals/types'
 import {
@@ -37,13 +37,7 @@ const modeBlocked = computed(() => !!currentMode.value && !isCodegenSupported(cu
 const docUrl = computed(() => store.deviceData.chip.docUrl || 'https://www.wch.cn/')
 
 /** 非配置实例（定时器等）的分类标签。 */
-const categoryLabel = computed(() => {
-  if (instance.value) return instance.value.categoryLabel
-  const cat = categoryOfPeripheral(props.id)
-  if (cat === 'timer') return 'Timers'
-  if (cat === 'other') return 'System'
-  return cat
-})
+const categoryLabel = computed(() => peripheralCategoryLabel(instance.value, props.id))
 
 /** 当前选中 mode（未激活时即待激活 mode）；写入 params.opMode 立即持久化。 */
 const pendingModeId = computed<string | null>({

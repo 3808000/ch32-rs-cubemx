@@ -152,14 +152,36 @@ export interface AdcInstance {
   params: Record<string, ParamSpec>
 }
 
-/** M20.3：片内外设实例（无 AF/ANALOG 引脚；按 driver 激活生成插件，如 IWDG）。 */
+/** M21：片内 AF 实例的 remap 行（角色 → 引脚；信号名约定 `<id>_<角色大写>`）。 */
+export interface OnChipRemapRoles {
+  remap: number
+  roles: Record<string, string>
+}
+
+/**
+ * M20.3：片内外设实例（按 driver 激活生成插件，如 IWDG）。
+ * M21：声明 remaps 的条目走 AF 引脚模型（pinModel='af'，如 TIM2 PWM / RCC MCO），
+ * 允许显式启用与 AF 引脚推导；未声明 remaps 的条目保持无引脚行为（如 IWDG）。
+ */
 export interface OnChipPeripheralInstance {
   id: string
-  /** 生成插件驱动标识（如 'iwdg'）。 */
+  /** 生成插件驱动标识（如 'iwdg' / 'pwm' / 'mco'）。 */
   driver: string
-  /** 时钟源引用（clock.json sources id，如 'LSI'）。 */
-  clockSource: string
+  /**
+   * 时钟源引用：clock.json sources id（如 'LSI'）或派生定时器域
+   * （'APB1_TIMER' / 'APB2_TIMER'，频率由时钟模型 pclk1Tim/pclk2Tim 给出）。
+   * 无时钟消费的实例可缺省（如 MCO，输出源由参数选择）。
+   */
+  clockSource?: string
   params: Record<string, ParamSpec>
+  /** M21：AF remap 表；存在即 pinModel='af'（与 USART/SPI/I2C 同一推导路径）。 */
+  remaps?: OnChipRemapRoles[]
+  /** M21：激活时自动分配的核心角色（如 ['ch1'] / ['mco']）；缺省 []。 */
+  coreRoles?: string[]
+  /** M21：分类键覆盖（如 'timers'）；缺省 'system'。标签由模型按分类键给出。 */
+  categoryKey?: string
+  /** M21：定时器计数位宽（SimplePwm 打点公式用）；缺省 16（V203 TIM2=GPTM 16-bit）。 */
+  timerBits?: 16 | 32
 }
 
 export interface PeripheralsData {

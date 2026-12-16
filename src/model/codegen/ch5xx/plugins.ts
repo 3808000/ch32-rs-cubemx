@@ -34,7 +34,7 @@ export const CH5XX_PERIPHERAL_PLUGINS: readonly PeripheralCodegenPlugin[] = [
 ]
 
 /**
- * BLE 插件（独立组）：接收入口已计算的 plan（BLE 关闭传 null），无闭包缓存。
+ * BLE 插件（独立组）：复用本次导出已计算的 plan（BLE 关闭时为 null）。
  * validate 检查能力与 plan；render 复用同一份 plan；notes 作为 warning 诊断贡献。
  * 文件顺序（ble/board/diag/entropy）与 mod.rs 模块顺序（board/diag/ble/entropy）分别保持。
  */

@@ -12,6 +12,8 @@ import { runDmaRules } from './rules/dmaRules'
 import { runInterruptRules } from './rules/interruptRules'
 import { runDeviceRules } from './rules/deviceRules'
 import { runBleRules } from './rules/bleRules'
+import { pwmIssues } from '@/model/peripherals/pwm'
+import { mcoIssues } from '@/model/peripherals/mco'
 
 export { labelToIdent }
 
@@ -22,6 +24,10 @@ const RULES: ConflictRule[] = [
   runExtiRules,
   runClockRules,
   runPeripheralRules,
+  ({ config, data, push }) => {
+    pwmIssues(config, data).forEach(push)
+    mcoIssues(config, data).forEach(push)
+  },
   runDmaRules,
   runInterruptRules,
   runDeviceRules,

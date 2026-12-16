@@ -13,8 +13,7 @@ import {
   type PeripheralMode,
 } from '../src/model/peripherals/modes'
 import {
-  CORE_ROLES,
-  ROLE_KEYS,
+  PERI_KIND_META,
   findPeripheralDescriptor,
   planActivationPins,
   rolesOf,
@@ -69,7 +68,7 @@ describe('peripherals.json modes 数据契约', () => {
         for (const inst of instances) {
           for (const mode of modesOf(inst)) {
             for (const role of mode.pins ?? []) {
-              expect(CORE_ROLES[kind]).toContain(role)
+              expect(PERI_KIND_META[kind].coreRoles).toContain(role)
             }
             // 每个 remap 档都应具备该 mode 需要的角色
             const remaps = inst.remaps as unknown as Record<string, string | number>[]
@@ -158,9 +157,9 @@ describe('mode 选择与参数过滤', () => {
   })
 
   it('rolesForMode 过滤非法角色，空集回退类别核心角色', () => {
-    expect(rolesForMode({ id: 'x', label: 'X', pins: ['mosi', 'sck'] }, CORE_ROLES.spi)).toEqual(['mosi', 'sck'])
-    expect(rolesForMode({ id: 'x', label: 'X', pins: ['bogus'] }, CORE_ROLES.spi)).toEqual(CORE_ROLES.spi)
-    expect(rolesForMode(null, CORE_ROLES.usart)).toEqual(CORE_ROLES.usart)
+    expect(rolesForMode({ id: 'x', label: 'X', pins: ['mosi', 'sck'] }, PERI_KIND_META.spi.coreRoles)).toEqual(['mosi', 'sck'])
+    expect(rolesForMode({ id: 'x', label: 'X', pins: ['bogus'] }, PERI_KIND_META.spi.coreRoles)).toEqual(PERI_KIND_META.spi.coreRoles)
+    expect(rolesForMode(null, PERI_KIND_META.usart.coreRoles)).toEqual(PERI_KIND_META.usart.coreRoles)
   })
 })
 
@@ -171,7 +170,7 @@ describe('mode 驱动的激活引脚推导', () => {
   const i2c = v003.peripherals.i2c.find((i) => i.id === 'I2C1')!
 
   it('USART Asynchronous → TX+RX；Half-duplex → 仅 TX', () => {
-    const remap0 = rolesOf(usart.remaps[0], ROLE_KEYS.usart)
+    const remap0 = rolesOf(usart.remaps[0], PERI_KIND_META.usart.roleKeys)
     expect(planActivationPins('usart', 'USART1', remap0, ['tx', 'rx'])).toEqual([
       { role: 'tx', pin: 'PD5', signal: 'USART1_TX' },
       { role: 'rx', pin: 'PD6', signal: 'USART1_RX' },
@@ -182,7 +181,7 @@ describe('mode 驱动的激活引脚推导', () => {
   })
 
   it('SPI Receive Only → SCK+MISO；Transmit Only (No SCK) → 仅 MOSI', () => {
-    const remap0 = rolesOf(spi.remaps[0], ROLE_KEYS.spi)
+    const remap0 = rolesOf(spi.remaps[0], PERI_KIND_META.spi.roleKeys)
     expect(planActivationPins('spi', 'SPI1', remap0, ['sck', 'miso'])).toEqual([
       { role: 'sck', pin: 'PC5', signal: 'SPI1_SCK' },
       { role: 'miso', pin: 'PC7', signal: 'SPI1_MISO' },
@@ -193,7 +192,7 @@ describe('mode 驱动的激活引脚推导', () => {
   })
 
   it('I2C Master → SCL+SDA', () => {
-    const remap0 = rolesOf(i2c.remaps[0], ROLE_KEYS.i2c)
+    const remap0 = rolesOf(i2c.remaps[0], PERI_KIND_META.i2c.roleKeys)
     expect(planActivationPins('i2c', 'I2C1', remap0, ['scl', 'sda'])).toEqual([
       { role: 'scl', pin: 'PC2', signal: 'I2C1_SCL' },
       { role: 'sda', pin: 'PC1', signal: 'I2C1_SDA' },
@@ -203,7 +202,7 @@ describe('mode 驱动的激活引脚推导', () => {
   it('findPeripheralDescriptor 返回 modes 与 coreRoles；ADC 无 modes', () => {
     const inst = findPeripheralDescriptor(v003.peripherals, 'USART1')!
     expect(inst.kind).toBe('usart')
-    expect(inst.coreRoles).toEqual(CORE_ROLES.usart)
+    expect(inst.coreRoles).toEqual(PERI_KIND_META.usart.coreRoles)
     expect(inst.modes.map((m) => m.id)).toEqual(['asynchronous', 'half-duplex'])
     const adc = findPeripheralDescriptor(v003.peripherals, 'ADC1')!
     expect(adc.kind).toBe('adc')

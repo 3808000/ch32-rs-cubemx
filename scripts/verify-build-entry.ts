@@ -10,6 +10,7 @@ import { defaultClock, presetToConfig } from '@/model/clock'
 import { DEFAULT_BLE_CONFIG, DEFAULT_SELECTION } from '@/model/types'
 import type { PinAssignment, ProjectConfig } from '@/model/types'
 import { HAL_REV } from '@/model/codegen/halRev'
+import { listPeripheralDescriptors, planActivationPins } from '@/model/peripherals/descriptor'
 import { clockMatrix } from './clock-matrix'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -79,9 +80,28 @@ const bleConsole = ble ? data.peripherals.ble?.console : undefined
 const ioPins = data.chip.pins.filter((p) => p.type === 'IO' && !p.special && p.name !== bleConsole?.pin) // 排除 NRST/SWD/OSC 等特殊脚
 const used = new Set<string>()
 const pins: PinAssignment[] = []
+const periState: NonNullable<ProjectConfig['peripherals']> = {}
 
-// LED 输出：第一个非特殊 IO 引脚
-const ledPin = ioPins[0]
+// 先分配可生成的片内 AF。阻塞档覆盖 PWM，保留异步档的 Embassy 系统时基。
+if (!embassy && !ble && !isCh5xx) {
+  for (const desc of listPeripheralDescriptors(data.peripherals)) {
+    if (desc.kind !== 'onChip' || desc.pinModel !== 'af') continue
+    const [route] = desc.remaps
+    if (!route) continue
+    const assignments = planActivationPins(desc.kind, desc.id, route.roles, desc.coreRoles)
+    if (assignments.some(({ pin }) => used.has(pin))) {
+      throw new Error(`验证配置的 ${desc.id} 引脚已被其他片内外设使用`)
+    }
+    for (const { pin, signal } of assignments) {
+      used.add(pin)
+      pins.push({ pin, mode: 'AF', function: signal, remap: route.remap, params: {} })
+    }
+    periState[desc.id] = { enabled: true, remap: route.remap, params: {} }
+  }
+}
+
+// LED 输出：第一个可用的非特殊 IO 引脚
+const ledPin = ioPins.find((p) => !used.has(p.name))
 if (ledPin) {
   used.add(ledPin.name)
   pins.push({ pin: ledPin.name, label: 'LED_RUN', mode: 'OUTPUT', params: { outputType: 'PUSH_PULL', speed: 'HIGH', level: 'LOW' } })
@@ -96,7 +116,6 @@ if (btnPin) {
 
 // USART：第一实例第一档 remap（引脚必须在芯片上且未被占用）
 const usart = data.peripherals.usart.find((item) => item.id !== bleConsole?.peripheral)
-const periState: ProjectConfig['peripherals'] = {}
 if (usart) {
   const r = usart.remaps.find((x) => {
     const names = [x.tx, x.rx].filter(Boolean)

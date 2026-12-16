@@ -1,5 +1,6 @@
 // 单核工程骨架：Cargo.toml / rust-toolchain.toml / .cargo/config.toml / build.rs / .gitignore。
 import type { CodegenSelection, DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
+import { CH32_EMBASSY_TIME_DRIVER } from '@/model/halBackend'
 import { HAL_GIT, HAL_REV } from './halRev'
 import { renderIdeConfigFiles } from './ideConfig'
 import { render } from './render'
@@ -29,7 +30,7 @@ export function renderSkeletonFiles(
   const jsonTarget = nightly && (data.chip.target === 'riscv32ec-unknown-none-elf' || targetSpec != null)
   const jsonTargetFile = targetSpec != null ? `${data.chip.target}.json` : 'riscv32ec-unknown-none-elf.json'
   const feats = [data.chip.halFeature]
-  if (embassy) feats.push('embassy', 'time-driver-tim2')
+  if (embassy) feats.push('embassy', `time-driver-${CH32_EMBASSY_TIME_DRIVER.toLowerCase()}`)
   feats.push('rt', 'exti', 'memory-x')
 
   files.push({

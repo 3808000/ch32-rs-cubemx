@@ -48,7 +48,7 @@ jobs:
   # M20.0 真实 Rust 构建门禁：干净 clone + 预装 stable/nightly 通道（不钉日期），
   # 不设 CH32_HAL_DIR/CH5XX_HAL_DIR，HAL 由 verify:build 按正式导出同一份
   # public/vendor/*.zip 落盘（与浏览器导出同源）。
-  # 四条代表组合同矩阵并行，全部阻断；verify:build 的配置由芯片数据自动推导，
+  # 代表组合同矩阵并行，全部阻断；verify:build 的配置由芯片数据自动推导，
   # 与 tests/fixtures/m20 的显式快照用例不是同一输入（见 docs/M20_EXPORT_BASELINE.md §1）。
   rust-build:
     name: Rust build (${{ matrix.case }})
@@ -61,6 +61,10 @@ jobs:
           # CH32 常规代表：rv32ec tier-3（nightly + rust-src + build-std）
           - case: ch32-blocking-tier3
             chip: CH32V003F4P6
+            args: ''
+          # CH32V203 阻塞代表：单通道 PWM 与 RCC MCO
+          - case: ch32v203-pwm-mco
+            chip: CH32V203C8T6
             args: ''
           # CH32 异步代表：stable + Embassy 与 DMA
           - case: ch32-async

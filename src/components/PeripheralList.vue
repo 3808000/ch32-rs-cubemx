@@ -1,7 +1,9 @@
 <script lang="ts">
 // 外设分类推导（PeripheralList / QuickMenu / PeripheralsView 共用）：
-// 可配置/片内外设来自 peripherals.json（USART/SPI/I2C/ADC/onChip），按描述 categoryKey 归类；
-// 定时器等其余实例从 remap 信号推导（数据驱动，禁止芯片名分支）。
+// 可配置/片内外设来自 peripherals.json（USART/SPI/I2C/ADC/onChip），按统一描述的
+// categoryKey / categoryLabel 归类；标签、顺序与归类全部来自模型，UI 不复制类别规则
+// （模型新增类别 key（如 timers）时本文件零改动）。
+// 仅展示实例（描述未覆盖的 TIM/RCC 等）从 remap 信号推导，按 id 类别回退到既有分类。
 import type { DeviceData } from '@/model/types'
 import { categoryOfPeripheral, peripheralOfSignal } from '@/model/device'
 import { listPeripheralDescriptors } from '@/model/peripherals/descriptor'
@@ -12,42 +14,69 @@ export interface PeriCategory {
   ids: string[]
 }
 
+/** 已知分类顺序；模型给出未列出的 key 时排在其后（仍会展示，不丢实例）。 */
+const CATEGORY_ORDER = ['connectivity', 'wireless', 'analog', 'timers', 'system']
+
+/** 无描述提供标签时的兜底标签（描述给 categoryLabel 时以模型为准）。 */
+const CATEGORY_LABELS: Record<string, string> = {
+  connectivity: 'Connectivity',
+  wireless: 'Wireless',
+  analog: 'Analog',
+  timers: 'Timers',
+  system: 'System',
+}
+
+/** 保持 M20 以前列表顺序的分类（实例名升序）。 */
+const SORTED_KEYS = new Set(['timers', 'system'])
+
 export function derivePeriCategories(data: DeviceData): PeriCategory[] {
+  const groups = new Map<string, { label?: string; ids: string[] }>()
+  const groupOf = (key: string): { label?: string; ids: string[] } => {
+    let group = groups.get(key)
+    if (!group) {
+      group = { ids: [] }
+      groups.set(key, group)
+    }
+    return group
+  }
+
   // 可配置/片内外设统一走描述列表，按模型给出的 categoryKey 归类（不在 UI 复制类别规则）。
   const descriptors = listPeripheralDescriptors(data.peripherals)
-  const idsByKey: Record<'connectivity' | 'analog' | 'system', string[]> = {
-    connectivity: [],
-    analog: [],
-    system: [],
+  for (const d of descriptors) {
+    const group = groupOf(d.categoryKey)
+    if (!group.label) group.label = d.categoryLabel
+    if (!group.ids.includes(d.id)) group.ids.push(d.id)
   }
-  for (const d of descriptors) idsByKey[d.categoryKey].push(d.id)
-  // 仅描述覆盖之外、由 remap 信号声明的定时器/系统实例（如 TIM/RCC），避免与片内外设重复。
-  const known = new Set(descriptors.map((d) => d.id))
 
-  const extras = new Map<string, string[]>()
+  // M19：片上 BLE（无 AF 引脚，实例与后端来自数据；未声明 ble 的芯片不显示入口）
+  const ble = data.peripherals.ble
+  if (ble) {
+    const group = groupOf('wireless')
+    if (!group.label) group.label = ble.category ?? CATEGORY_LABELS.wireless
+    if (!group.ids.includes(ble.instance)) group.ids.push(ble.instance)
+  }
+
+  // 描述覆盖之外、由 remap 信号声明的实例（仅展示实例，如 TIM3）：避免与片内外设重复。
+  const known = new Set(descriptors.map((d) => d.id))
   for (const e of data.remap.entries) {
     const id = peripheralOfSignal(e.signal)
     if (!id || known.has(id)) continue
-    const key = categoryOfPeripheral(id) === 'timer' ? 'timers' : 'system'
-    const arr = extras.get(key) ?? []
-    if (!arr.includes(id)) arr.push(id)
-    extras.set(key, arr)
+    const group = groupOf(categoryOfPeripheral(id) === 'timer' ? 'timers' : 'system')
+    if (!group.ids.includes(id)) group.ids.push(id)
   }
 
-  const out: PeriCategory[] = []
-  const connectivity = idsByKey.connectivity
-  if (connectivity.length) out.push({ key: 'connectivity', label: 'Connectivity', ids: connectivity })
-  // M19：片上 BLE（无 AF 引脚，实例与后端来自数据；未声明 ble 的芯片不显示入口）
-  const ble = data.peripherals.ble
-  if (ble) out.push({ key: 'wireless', label: ble.category ?? 'Wireless', ids: [ble.instance] })
-  const analog = idsByKey.analog
-  if (analog.length) out.push({ key: 'analog', label: 'Analog', ids: analog })
-  const timers = extras.get('timers') ?? []
-  if (timers.length) out.push({ key: 'timers', label: 'Timers', ids: [...timers].sort() })
-  // System：片内外设（onChip）与 remap 推出的系统实例合并，保持既有排序。
-  const system = [...idsByKey.system, ...(extras.get('system') ?? [])].sort()
-  if (system.length) out.push({ key: 'system', label: 'System', ids: system })
-  return out
+  const rank = (key: string): number => {
+    const index = CATEGORY_ORDER.indexOf(key)
+    return index < 0 ? CATEGORY_ORDER.length : index
+  }
+  return [...groups.entries()]
+    .filter(([, group]) => group.ids.length > 0)
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([key, group]) => ({
+      key,
+      label: group.label ?? CATEGORY_LABELS[key] ?? key,
+      ids: SORTED_KEYS.has(key) ? [...group.ids].sort() : group.ids,
+    }))
 }
 </script>
 
@@ -76,10 +105,6 @@ const categories = computed(() => derivePeriCategories(store.deviceData))
 const enabledMap = computed(() => {
   const m = new Map<string, boolean>()
   for (const u of derivePeripheralUsage(store.config, store.deviceData)) m.set(u.id, u.enabled)
-  // 片内外设以显式启用状态为准；缺省时沿用推导结果。
-  for (const [id, state] of Object.entries(store.config.peripherals ?? {})) {
-    if (!m.has(id)) m.set(id, state.enabled)
-  }
   const ble = store.deviceData.peripherals.ble
   if (ble) m.set(ble.instance, store.config.features.ble === true)
   return m

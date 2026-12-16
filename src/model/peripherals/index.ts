@@ -2,7 +2,7 @@
 // 契约：derivePeripheralUsage(config, data) → PeripheralUsage[]（codegen 与 UI 共用）。
 import type { DeviceData, PeripheralState, ProjectConfig } from '@/model/types'
 import { categoryOfPeripheral } from '@/model/device'
-import { listPeripheralDescriptors, ROLE_KEYS } from './descriptor'
+import { listPeripheralDescriptors, roleKeysOf } from './descriptor'
 
 export interface PeripheralPinUsage {
   role: string // 'tx' | 'rx' | 'sck' | ... | 'ADC_IN0'
@@ -37,8 +37,9 @@ export function derivePeripheralUsage(config: ProjectConfig, data: DeviceData): 
   for (const desc of listPeripheralDescriptors(data.peripherals)) {
     const state = periState[desc.id]
 
-    // 片内实例（如 IWDG）：无引脚推导，仅显式启用；remap=null pins=[]。
-    if (desc.kind === 'onChip') {
+    // 无引脚片内实例（如 IWDG）：无引脚推导，仅显式启用；remap=null pins=[]。
+    // M21：声明 remaps 的片内 AF 实例（如 TIM2 PWM / RCC MCO）落入下方通用 AF 推导。
+    if (desc.kind === 'onChip' && desc.pinModel !== 'af') {
       out.push({ id: desc.id, category: 'onChip', enabled: !!state?.enabled, remap: null, pins: [], params: mergeParams(desc.params, state) })
       continue
     }
@@ -62,11 +63,11 @@ export function derivePeripheralUsage(config: ProjectConfig, data: DeviceData): 
       continue
     }
 
-    // USART/SPI/I2C：AF 引脚推导，角色键由统一描述给出（信号前缀隔离）。
+    // USART/SPI/I2C 及片内 AF 实例：AF 引脚推导，角色键由统一描述给出（信号前缀隔离）。
     const af = pins.filter((p) => p.mode === 'AF' && p.function?.startsWith(`${desc.id}_`))
     const enabled = af.length > 0 || !!state?.enabled
     const pinUsage: PeripheralPinUsage[] = []
-    for (const role of ROLE_KEYS[desc.kind]) {
+    for (const role of roleKeysOf(desc)) {
       const sig = `${desc.id}_${role.toUpperCase()}`
       const a = af.find((x) => x.function === sig)
       if (a) pinUsage.push({ role, pin: a.pin, signal: sig })

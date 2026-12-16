@@ -14,12 +14,15 @@ export function sanitizePackageName(name: string): string {
   return s
 }
 
-/** Hz 数值 → 下划线分组字符串（24000000 → 24_000_000） */
-export function fmtHz(hz: number): string {
-  return Math.round(hz)
+/** 按整数输出带下划线分组的 Rust 数值字面量。 */
+export function fmtInteger(value: number): string {
+  return Math.round(value)
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, '_')
 }
+
+/** 将以 Hz 为单位的频率写成 Rust 整数字面量。 */
+export const fmtHz = fmtInteger
 
 /** MHz 数值 → 整数或小数（48 → '48MHz'，10.6667 → '10.67MHz'） */
 export function fmtMhz(mhz: number): string {

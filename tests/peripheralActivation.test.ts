@@ -1,7 +1,7 @@
 // 激活外设自动分配核心 AF 引脚的推导测试：model 层 planActivationPins（真实入口）。
 // 数据：真实 CH32V003F4P6（USART1 四档、SPI1 两档、I2C1 三档、ADC1 无核心 AF 角色）。
 import { describe, it, expect } from 'vitest'
-import { planActivationPins, CORE_ROLES, rolesOf } from '../src/model/peripherals/descriptor'
+import { planActivationPins, PERI_KIND_META, rolesOf } from '../src/model/peripherals/descriptor'
 import { getDeviceData } from '@/model/device'
 
 const data = getDeviceData('CH32V003F4P6')
@@ -9,7 +9,7 @@ const data = getDeviceData('CH32V003F4P6')
 describe('planActivationPins 激活自动分配', () => {
   it('USART1 remap 0 → TX=PD5 / RX=PD6', () => {
     const r = data.peripherals.usart[0].remaps[0]
-    expect(planActivationPins('usart', 'USART1', rolesOf(r, CORE_ROLES.usart))).toEqual([
+    expect(planActivationPins('usart', 'USART1', rolesOf(r, PERI_KIND_META.usart.coreRoles))).toEqual([
       { role: 'tx', pin: 'PD5', signal: 'USART1_TX' },
       { role: 'rx', pin: 'PD6', signal: 'USART1_RX' },
     ])
@@ -17,7 +17,7 @@ describe('planActivationPins 激活自动分配', () => {
 
   it('USART1 remap 3 → TX=PC0 / RX=PC1（按当前档而非固定档）', () => {
     const r = data.peripherals.usart[0].remaps.find((x) => x.remap === 3)!
-    expect(planActivationPins('usart', 'USART1', rolesOf(r, CORE_ROLES.usart))).toEqual([
+    expect(planActivationPins('usart', 'USART1', rolesOf(r, PERI_KIND_META.usart.coreRoles))).toEqual([
       { role: 'tx', pin: 'PC0', signal: 'USART1_TX' },
       { role: 'rx', pin: 'PC1', signal: 'USART1_RX' },
     ])
@@ -25,7 +25,7 @@ describe('planActivationPins 激活自动分配', () => {
 
   it('SPI1 remap 0 → SCK/MOSI/MISO，不含 NSS', () => {
     const r = data.peripherals.spi[0].remaps[0]
-    expect(planActivationPins('spi', 'SPI1', rolesOf(r, CORE_ROLES.spi))).toEqual([
+    expect(planActivationPins('spi', 'SPI1', rolesOf(r, PERI_KIND_META.spi.coreRoles))).toEqual([
       { role: 'sck', pin: 'PC5', signal: 'SPI1_SCK' },
       { role: 'mosi', pin: 'PC6', signal: 'SPI1_MOSI' },
       { role: 'miso', pin: 'PC7', signal: 'SPI1_MISO' },
@@ -34,7 +34,7 @@ describe('planActivationPins 激活自动分配', () => {
 
   it('I2C1 remap 2 → SCL=PC5 / SDA=PC6', () => {
     const r = data.peripherals.i2c[0].remaps.find((x) => x.remap === 2)!
-    expect(planActivationPins('i2c', 'I2C1', rolesOf(r, CORE_ROLES.i2c))).toEqual([
+    expect(planActivationPins('i2c', 'I2C1', rolesOf(r, PERI_KIND_META.i2c.coreRoles))).toEqual([
       { role: 'scl', pin: 'PC5', signal: 'I2C1_SCL' },
       { role: 'sda', pin: 'PC6', signal: 'I2C1_SDA' },
     ])
@@ -56,7 +56,7 @@ describe('planActivationPins 激活自动分配', () => {
     ]
     for (const c of cases) {
       for (const r of c.remaps) {
-        for (const t of planActivationPins(c.kind, c.id, rolesOf(r, CORE_ROLES[c.kind]))) {
+        for (const t of planActivationPins(c.kind, c.id, rolesOf(r, PERI_KIND_META[c.kind].coreRoles))) {
           const hit = data.remap.entries.some((e) => e.signal === t.signal && e.pin === t.pin && e.remap === r.remap)
           expect(hit, `${c.id} remap ${r.remap}: ${t.pin} 应承载 ${t.signal}`).toBe(true)
         }

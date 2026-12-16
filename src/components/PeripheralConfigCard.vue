@@ -27,11 +27,14 @@ import ParamSettings from '@/components/peripherals/ParamSettings.vue'
 import PinRemapPanel from '@/components/peripherals/PinRemapPanel.vue'
 import AdcParams from '@/components/peripherals/AdcParams.vue'
 import DisplaySignals from '@/components/peripherals/DisplaySignals.vue'
+import ReadoutList from '@/components/peripherals/ReadoutList.vue'
 import ConflictList from '@/components/peripherals/ConflictList.vue'
+import { peripheralCategoryLabel } from '@/components/peripherals/labels'
 import type {
   AdcChannelRow,
   DisplaySignalRow,
   PinStatusRow,
+  ReadoutRow,
   RemapOption,
 } from '@/components/peripherals/types'
 import {
@@ -39,6 +42,7 @@ import {
   planActivationPins,
   type PeripheralDescriptor,
 } from '@/model/peripherals/descriptor'
+import { peripheralReadouts } from '@/model/peripherals/readouts'
 import {
   MODE_PARAM_KEY,
   filterParamsForMode,
@@ -59,6 +63,12 @@ const instance = computed<PeripheralDescriptor | null>(() =>
 
 // ---- 使用推导 ----
 const usage = computed(() => derivePeripheralUsage(store.config, store.deviceData).find((u) => u.id === props.id))
+
+// ---- 分类标签（描述优先，仅展示实例按 id 类别回退） ----
+const categoryLabel = computed(() => peripheralCategoryLabel(instance.value, props.id))
+
+// ---- 只读运行读数（实际频率 / 占空比 / 时钟域；由 model 按能力给出，空则不展示） ----
+const readouts = computed<ReadoutRow[]>(() => peripheralReadouts(store.config, store.deviceData, props.id))
 
 // ---- 当前 mode 与参数集 ----
 const mode = computed(() => selectedMode(instance.value?.modes ?? [], usage.value?.params))
@@ -266,7 +276,7 @@ defineExpose({ activate, deactivate, setActive })
     <!-- 卡片头：分类小标题 + 名称 + 状态徽标 + Activate/Deactivate 链接（workspace 由页头替代） -->
     <div v-if="!workspace" class="pc-head">
       <div class="pc-title">
-        <div class="pc-category">{{ instance ? instance.categoryLabel : 'Timers' }}</div>
+        <div class="pc-category">{{ categoryLabel }}</div>
         <div class="pc-name">{{ id }}</div>
       </div>
       <div class="pc-head-right">
@@ -308,8 +318,11 @@ defineExpose({ activate, deactivate, setActive })
           @change="setParam"
         />
 
-        <!-- 片内外设能力提示（仅当数据层声明时钟源时展示，不写具体外设名） -->
-        <div v-if="instance.clockSource" class="pc-clock-hint">时钟源：{{ instance.clockSource }}</div>
+        <!-- 只读运行读数（实际频率 / 占空比 / 时钟域）：仅当模型按能力给出读数时展示 -->
+        <ReadoutList v-if="readouts.length" :rows="readouts" />
+
+        <!-- 片内外设时钟源兜底提示：数据声明 clockSource 且模型未给读数（读数已含时钟域时不重复） -->
+        <div v-if="instance.clockSource && !readouts.length" class="pc-clock-hint">时钟源：{{ instance.clockSource }}</div>
 
         <!-- AF 外设：Remap / 引脚分配 -->
         <PinRemapPanel

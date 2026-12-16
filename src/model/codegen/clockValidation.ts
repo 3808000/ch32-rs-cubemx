@@ -2,6 +2,8 @@
 import { computeClock, mergeClockConfig } from '@/model/clock'
 import { computePeripheralClocks } from '@/model/clock/peripheral'
 import { peripheralClockState, type PeripheralUsage } from '@/model/peripherals'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
+import { isOnChipDriver, ON_CHIP_DRIVERS } from '@/model/peripherals/onChipDrivers'
 import type { Conflict, DeviceData, ProjectConfig } from '@/model/types'
 
 export function peripheralClockErrors(
@@ -24,4 +26,20 @@ export function peripheralClockErrors(
       return issues.filter((issue) => issue.level === 'error')
         .map((issue): Conflict => ({ code, level: 'error', peripheral: periId, message: `${periId}：${issue.message}` }))
     })
+}
+
+export function clockOutputSelectionErrors(data: DeviceData, usages: PeripheralUsage[]): Conflict[] {
+  const errors: Conflict[] = []
+  for (const usage of usages) {
+    if (!usage.enabled || usage.category !== 'onChip') continue
+    const driver = findPeripheralDescriptor(data.peripherals, usage.id)?.driver
+    if (!isOnChipDriver(driver) || !ON_CHIP_DRIVERS[driver].requiresGeneratedClock) continue
+    errors.push({
+      code: 'TARGET_FEATURE_UNSUPPORTED',
+      level: 'error',
+      peripheral: usage.id,
+      message: `${usage.id} 的输出依赖工程时钟配置，请先勾选导出时钟配置（generated/clock.rs）`,
+    })
+  }
+  return errors
 }

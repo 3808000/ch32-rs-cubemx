@@ -46,6 +46,39 @@ describe('CH32V203 片内独立看门狗', () => {
     })
   })
 
+  it('IWDG 根据工程启停生成，独立于可勾选的外设和时钟模块', () => {
+    const selection = { usart: false, spi: false, i2c: false, adc: false, clock: false }
+    const { errors, files } = generateProject(withWatchdog(), data, selection)
+    expect(errors).toEqual([])
+    expect(files.map(({ path }) => path)).toContain(modulePath)
+    expect(files.map(({ path }) => path)).not.toContain('src/generated/clock.rs')
+    expect(generateProject(withWatchdog(undefined, false), data, selection).files.map(({ path }) => path))
+      .not.toContain(modulePath)
+  })
+
+  it.each(['iwgd', 'toString'])('拒绝激活未注册的驱动 %s', (driver) => {
+    const invalidData = {
+      ...data,
+      peripherals: {
+        ...data.peripherals,
+        onChip: data.peripherals.onChip?.map((instance) =>
+          instance.id === 'IWDG' ? { ...instance, driver } : instance),
+      },
+    }
+    const config = withWatchdog()
+    const error = expect.objectContaining({
+      code: 'PERIPHERAL_DRIVER_UNSUPPORTED',
+      level: 'error',
+      peripheral: 'IWDG',
+    })
+    expect(checkConflicts(config, invalidData)).toContainEqual(error)
+    expect(generateProject(config, invalidData)).toEqual({ files: [], errors: [error] })
+    expect(preflight(config, invalidData).errors).toContainEqual(expect.objectContaining({
+      code: 'PERIPHERAL_DRIVER_UNSUPPORTED',
+      target: { view: 'peripherals', peripheral: 'IWDG' },
+    }))
+  })
+
   it.each([100, 1_000_000, 26_214_400])('在混合 Embassy 工程中生成 %s µs，只配置看门狗', (timeoutUs) => {
     const config = withWatchdog(timeoutUs)
     const { files, errors } = generateProject(config, data, { readme: false })

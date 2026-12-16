@@ -7,7 +7,7 @@ import { enabledUsage } from '@/model/peripherals'
 import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import type { PeriModule } from './derive'
 import { render } from './render'
-import { fmtHz, typeNameOf } from './util'
+import { fmtInteger, typeNameOf } from './util'
 import * as T from './templates'
 
 export function renderIwdg(usages: PeripheralUsage[], data: DeviceData, base = ''): PeriModule | null {
@@ -15,13 +15,13 @@ export function renderIwdg(usages: PeripheralUsage[], data: DeviceData, base = '
     .map((u) => ({ u, desc: findPeripheralDescriptor(data.peripherals, u.id) }))
     .filter(({ desc }) => desc?.driver === 'iwdg')
     .map(({ u, desc }) => {
-      const timeoutUs = Number(u.params.timeoutUs)
+      const timeoutUs = fmtInteger(Number(u.params.timeoutUs))
       return {
         id: u.id,
         typeName: typeNameOf(u.id),
         initFn: `init_${u.id.toLowerCase()}`,
-        timeoutUs: fmtHz(timeoutUs),
-        timeoutDesc: `${fmtHz(timeoutUs)} µs`,
+        timeoutUs,
+        timeoutDesc: `${timeoutUs} µs`,
         clockSource: desc?.clockSource ?? 'LSI',
       }
     })

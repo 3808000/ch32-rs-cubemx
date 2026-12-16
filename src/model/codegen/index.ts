@@ -7,7 +7,7 @@ import type { CodegenResult, CodegenSelection, DeviceData, GeneratedFile, Projec
 import { DEFAULT_SELECTION } from '@/model/types'
 import { checkConflicts } from '@/model/conflicts'
 import { resolveHalBackend } from '@/model/halBackend'
-import { peripheralClockErrors } from './clockValidation'
+import { clockOutputSelectionErrors, peripheralClockErrors } from './clockValidation'
 import { clockExportIssue, mergeClockConfig } from '@/model/clock'
 import { derivePeripheralUsage } from '@/model/peripherals'
 import { asyncGenerationErrors } from './derive'
@@ -87,6 +87,8 @@ export function generateProject(
     }
     const issue = clockExportIssue(data.clock, clock, backend)
     if (issue) errors.push({ code: 'CLOCK_PRESET_UNAVAILABLE', level: issue.level, message: issue.message })
+  } else {
+    errors.push(...clockOutputSelectionErrors(data, usages))
   }
   if (errors.length > 0) return { files: [], errors }
 
