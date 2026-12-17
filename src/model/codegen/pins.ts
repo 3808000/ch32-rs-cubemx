@@ -1,9 +1,9 @@
 // pins.rs 渲染：纯 GPIO（INPUT/OUTPUT 且非 EXTI）引脚初始化。
 import type { DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
-import { labelToIdent } from '@/model/conflicts'
+import { pinFieldIdents } from '@/model/naming'
 import { plainGpioPins } from './derive'
 import { render } from './render'
-import { identWithPrefix, periType, pinIdent, pullVariant } from './util'
+import { periType, pinIdent, pullVariant } from './util'
 import * as T from './templates'
 
 export function renderPins(config: ProjectConfig, data: DeviceData, base = ''): GeneratedFile {
@@ -15,9 +15,10 @@ export function renderPins(config: ProjectConfig, data: DeviceData, base = ''): 
     expr: string
   }[] = []
 
-  for (const a of plainGpioPins(config, data)) {
-    const base = a.label ? labelToIdent(a.label) : pinIdent(a.pin)
-    const ident = identWithPrefix(config, base)
+  const gpioPins = plainGpioPins(config, data)
+  const idents = pinFieldIdents(config, gpioPins)
+  for (const [index, a] of gpioPins.entries()) {
+    const ident = idents[index]!
     const openDrain = a.params?.outputType === 'OPEN_DRAIN'
     const speed = a.params?.speed ?? 'HIGH'
     // V003 家族仅 Low/Medium/High 三档；VERY_HIGH 无对应，映射 High

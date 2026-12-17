@@ -4,7 +4,7 @@
 
 > 本文档记录**已逐行核对源码**的 ch32-hal API 签名与事实。写任何生成器前必读。
 > 所有签名均对照本机克隆 `reference/ch32-hal`，锁定 commit 见下。
-> 最后更新：2026-11-15。
+> 最后更新：2026-12-07。
 
 ## 0. 锁定的真相源版本
 
@@ -898,3 +898,73 @@ V003/X035/V103/V203/V307/H417/CH582 逐芯片 fit 截图核：mux radio 列/step
 宿主回归（`RUST_TEST_THREADS=1`，作业槽是进程级单例）：`security_manager::tests::
 segmented_ecdh_completes_and_reports_once`、`segmented_ecdh_blocks_without_budget`、
 `connection_manager::tests::retains_rpa_when_bond_lookup_substitutes_public_identity`。
+
+## 22. CH32V203 独立看门狗（M20.3，2026-12-01）
+
+`ch32-hal` 固定在 `a0863ebcc1082f64e508b73d3b944f119b0db77b`。已逐字节核对正式导出包内的
+`src/wdg/iwdg.rs`、`src/rcc/mod.rs` 与该检出版本一致。
+
+- 构造为 `wdg::IndependentWatchdog::new(p.IWDG, timeout_us)`，持有 `Peri<'static, peripherals::IWDG>`。
+  构造函数只写预分频和重载值。应用在准备好后调用 `unleash()` 启动，再用 `pet()` 喂狗。
+- 对 CH32V203，锁定 HAL 的名义 LSI 是 40 kHz。最小预分频 4、最大 256，计数范围为 1–4096。
+  配置范围因此为整数 `100–26_214_400 µs`，默认 `1_000_000 µs`。HAL 向上取整计数，
+  应用应给 RC 时钟偏差和调度延迟预留余量。
+- 首个器件条目在 `data/devices/ch32v203c8t6/peripherals.json` 中声明 `onChip` 实例和 LSI 引用。
+  工程启用后由通用外设插件生成 `src/generated/iwdg.rs` 及 `Generated.iwdg`。
+- V203 的复位原因可由应用在启动时通过 `hal::pac::RCC.rstsckr().read().iwdgrstf()` 读取，
+  记录后用 `rstsckr().modify(|w| w.set_rmvf(true))` 清除。该调用已在锁定 HAL 上通过编译，
+  实板上的喂狗、停止喂狗和复位标志需要单独验收。
+- 本地软件验收通过 `tests/iwdgCodegen.test.ts`。浏览器验证了参数修正、代码预览和 ZIP 下载，
+  以正式导出包分别编译了原始工程以及应用调用启动、喂狗与复位标志读取的探针。
+
+### 2026-12-07 实板验收
+
+CH32V203C8T6 通过 WCH-Link 识别并烧录。烧录前两次读取完整的 64 KiB 程序 Flash，逐字节一致。
+验收固件烧录后也逐字节读回比对。工程使用锁定版 HAL 和 CubeMX 生成的 `Generated.iwdg`，
+超时配置为名义 1 秒。应用启动看门狗后每 200 ms 喂狗一次，共 20 次，随后停喂。
+
+| 轮次 | 起始 `RCC_RSTSCKR` | 停喂复位后的 `RCC_RSTSCKR` | 结果 |
+| --- | --- | --- | --- |
+| 烧录后启动 | `0x18000000` | `0x20000000` | 喂狗 20 次后停喂，`IWDGRSTF=1`，记录 1 次复位 |
+| WCH-Link 复位后复跑 | `0x10000000` | `0x20000000` | 喂狗 20 次后停喂，`IWDGRSTF=1`，记录 1 次复位 |
+
+固件在启动时读取复位寄存器并清除旧标志，用 `.uninit` RAM 保留喂狗次数和停喂阶段。
+两轮均在记录复位后进入空闲态。板上保留验收固件。
+
+## 23. CH32V203 单通道 PWM 与 RCC MCO（M21，2026-12-07）
+
+源码核对基线为 ch32-hal `a0863ebcc1082f64e508b73d3b944f119b0db77b` 和
+ch32-metapac `c4dc52639ec248be4c889ee5f3b9f9387f03ec30`。
+
+- `timer/simple_pwm.rs` 的 `PwmPin::new_ch1::<0>(p.PA0)` 选择 TIM2_CH1 remap 0。
+  `SimplePwm::new(p.TIM2, Some(pin), None, None, None, Hertz(freq), CountingMode::EdgeAlignedUp)`
+  配置计数器。使用 `set_duty(Channel::Ch1, compare)` 和 `enable(Channel::Ch1)` 开启输出。
+- TIM2 使用 16 位计数器和 APB1 定时器时钟。对当前器件，APB1 预分频为 1 时计时钟等于 PCLK1，
+  其余受支持的预分频档为 PCLK1 的两倍。锁定版 `timer/low_level.rs` 的
+  `period_registers` 先计算 `ticks = floor(timer_hz / requested_hz)`，
+  再取 `PSC = floor((ticks - 1) / 65535)` 和 `ARR = floor(ticks / (PSC + 1)) - 1`。
+  输出频率为 `timer_hz / ((PSC + 1) * (ARR + 1))`，占空比为 `CCR1 / (ARR + 1)`。
+  `get_max_duty()` 返回 `ARR + 1`，用于设置 100% 占空比。当前 Embassy 工程将 TIM2
+  分配给系统时基，因此配置期拒绝同一工程启用 TIM2 PWM。
+- `rcc/mco.rs` 的 `Mco::new(p.PA8, McoSource::HSI)` 在系统时钟初始化后设置
+  `RCC_CFGR0.MCO` 和 PA8 复用推挽。该芯片的 `McoSource` 来自 PAC，支持
+  `SYSCLK`、`HSI`、`HSE` 和 `PLL_DIV2`。HSE 与 PLL 须由当前的系统时钟配置启动。
+  工具以 HAL 的 GPIO 50 MHz 速度档为依据，把 50 MHz 用作导出配置的名义上限。
+- V203 的 `remap.json` 已声明 `TIM2_CH1 / PA0` 和 `RCC_MCO / PA8`。外设描述
+  引用这两个映射，PWM 读数使用时钟模型的 `pclk1TimMhz`，MCO 源保存在 RCC 外设配置中。
+
+### M21 实板验收（2026-12-07）
+
+使用 CH32V203C8T6、96 MHz HSI×12 系统时钟预设和 APB1 ÷4。PCLK1 为 24 MHz，
+APB1 定时器时钟为 48 MHz。PWM 配置为 1 kHz、正占空比 25%，MCO 选择 8 MHz HSI。
+
+- WCH-Link 烧录前双读完整 64 KiB 程序 Flash。两份备份逐字节一致，并校对原 M20
+  验收固件范围。M21 下载 ZIP 编译出的程序与板上读回的 3968 字节一致，
+  SHA-256 为 `3d81d27af8654cbacd224abf33cf57d376118df6aba9aebba23a0967c3d2145d`。
+- 复位后读回寄存器。TIM2 的 PSC = 0、ARR = 47999、CCR1 = 12000，CH1 使能且为高有效。
+  PA0 和 PA8 均为复用推挽，RCC_CFGR0 = `0x05682d0a`，MCO 选中 HSI。
+- FNIRSI 2D15P 的 CH1 以 ×10、DC 耦合观察到两路输出。PA0 频率读数为 1.0011 kHz
+  （较名义值高 0.11%），在 500 µs/div 下高电平约半格、周期约两格，正占空比约 25%。
+  PA8 在 100 ns/div 下的频率读数为 8.0118 MHz（较名义值高约 0.15%）。
+  验收照片分别为 `IMG_20261207_103257.jpg` 与 `IMG_20261207_103231.jpg`。
+  板上保留 M21 验收固件。

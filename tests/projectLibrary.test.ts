@@ -195,6 +195,8 @@ describe('工程库', () => {
 
   it('损坏 JSON 与非数组/非法条目按空或过滤处理', () => {
     localStorage.setItem(LIBRARY_KEY, '{not json')
+    expect(() => saveToLibrary(makeConfig('new'))).toThrow('无法安全更新工程库')
+    expect(localStorage.getItem(LIBRARY_KEY)).toBe('{not json')
     expect(listLibrary()).toEqual([])
 
     localStorage.setItem(LIBRARY_KEY, JSON.stringify({ projectName: 'x' }))

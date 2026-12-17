@@ -4,6 +4,7 @@
 // 代码生成侧由 model/codegen/irq.ts 产出 src/generated/irq.rs。
 import { computed, ref } from 'vue'
 import { useProjectStore } from '@/controllers/project'
+import { interruptIndex, irqKey } from '@/model/irq'
 import EmptyState from '../common/EmptyState.vue'
 
 const store = useProjectStore()
@@ -12,30 +13,31 @@ const store = useProjectStore()
 const keyword = ref('')
 
 const irqs = computed(() => [...store.deviceData.interrupts.irqs].sort((a, b) => a.number - b.number))
-// 大小写不敏感匹配：H417 数据层为 USBPDWakeUP，PAC 枚举为 USBPDWAKEUP
-const byName = computed(() => new Map(store.interrupts.map((x) => [x.irq.toUpperCase(), x])))
-const knownNames = computed(() => new Set(irqs.value.map((x) => x.name.toUpperCase())))
+// 规范键大小写不敏感匹配（H417 数据层为 USBPDWakeUP，PAC 枚举为 USBPDWAKEUP）；显示名保留设备表原名
+const byKey = computed(() => interruptIndex(store.interrupts, store.deviceData.interrupts))
+const normalized = computed(() => [...byKey.value.values()])
+const knownKeys = computed(() => new Set(irqs.value.map((x) => irqKey(x.name))))
 
 const rows = computed(() => {
-  const kw = keyword.value.trim().toUpperCase()
+  const kw = irqKey(keyword.value)
   return irqs.value
-    .filter((i) => !kw || i.name.toUpperCase().includes(kw) || String(i.number).includes(kw))
+    .filter((i) => !kw || irqKey(i.name).includes(kw) || String(i.number).includes(kw))
     .map((i) => {
-      const cfg = byName.value.get(i.name.toUpperCase())
+      const cfg = byKey.value.get(irqKey(i.name))
       return { ...i, enabled: cfg?.enabled ?? false, priority: cfg?.priority ?? 0 }
     })
 })
 
-const enabledCount = computed(() => store.interrupts.filter((x) => x.enabled).length)
+const enabledCount = computed(() => normalized.value.filter((x) => x.enabled).length)
 /** 已配置但不在当前芯片中断表内的条目（导入旧工程/换芯片后可能出现，冲突面板会报 error） */
 const unknownCount = computed(
-  () => store.interrupts.filter((x) => !knownNames.value.has(x.irq.toUpperCase())).length,
+  () => normalized.value.filter((x) => !knownKeys.value.has(irqKey(x.irq))).length,
 )
 
 const priorities = Array.from({ length: 16 }, (_, i) => i)
 
 function toggle(name: string, value: string | number | boolean) {
-  const cur = byName.value.get(name)
+  const cur = byKey.value.get(irqKey(name))
   // 关闭时保留条目与优先级（enabled=false 不进 irq.rs），便于再次启用
   store.setInterrupt(name, { enabled: value === true, priority: cur?.priority ?? 0 })
 }
@@ -53,9 +55,9 @@ function clearAll() {
   <div class="nvic-panel">
     <div class="nvic-summary">
       <span>
-        已配置 <strong>{{ store.interrupts.length }}</strong> 条中断，启用 <strong>{{ enabledCount }}</strong> 条
+        已配置 <strong>{{ normalized.length }}</strong> 条中断，启用 <strong>{{ enabledCount }}</strong> 条
       </span>
-      <el-button v-if="store.interrupts.length > 0" size="small" text type="danger" @click="clearAll">清空</el-button>
+      <el-button v-if="normalized.length > 0" size="small" text type="danger" @click="clearAll">清空</el-button>
     </div>
 
     <el-input v-model="keyword" size="small" clearable placeholder="搜索 IRQ 名称或编号" class="nvic-search" />

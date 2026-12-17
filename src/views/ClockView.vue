@@ -26,6 +26,7 @@ import { subscribeClockFocus, takeClockFocus } from '@/components/clock/clockFoc
 import { requestPeripheralFocus } from '@/components/peripherals/peripheralFocus'
 import { computeHighlightSet, type HighlightMode } from '@/components/clock/graph'
 import { derivePeripheralUsage, peripheralClockState } from '@/model/peripherals'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import { clampNumber, resolveSelectValue } from '@/components/clock/inlineEdit'
 
 const store = useProjectStore()
@@ -183,9 +184,7 @@ function closeContextMenu() {
 const menuConfigureId = computed<string | null>(() => {
   const id = menuNode.value?.periId
   if (!id) return null
-  const p = store.deviceData.peripherals
-  const exists = [...p.usart, ...p.spi, ...p.i2c, ...p.adc].some((i) => i.id === id)
-  return exists ? id : null
+  return findPeripheralDescriptor(store.deviceData.peripherals, id) ? id : null
 })
 function configurePeripheral(periId: string) {
   requestPeripheralFocus(periId)

@@ -40,6 +40,39 @@ describe('planBle：广播与地址', () => {
     expect(plan!.notes.join(' ')).toContain('扫描响应')
   })
 
+  it('扫描响应边界：27/29 字节可生成，30 字节返回 BLE_NAME_TOO_LONG', () => {
+    for (const size of [27, 29]) {
+      const { plan, error, code } = planBle(config({}, { deviceName: 'A'.repeat(size) }))
+      expect(error).toBeUndefined()
+      expect(code).toBeUndefined()
+      expect(plan!.scanData).toHaveLength(2 + size)
+      expect(plan!.advData).toHaveLength(7)
+    }
+    const over = planBle(config({}, { deviceName: 'A'.repeat(30) }))
+    expect(over.plan).toBeUndefined()
+    expect(over.code).toBe('BLE_NAME_TOO_LONG')
+    expect(over.error).toContain('30 字节')
+    expect(over.error).toContain('29')
+  })
+
+  it('UTF-8 多字节名称：27 字节可生成，30 字节返回 BLE_NAME_TOO_LONG', () => {
+    const ok = planBle(config({}, { deviceName: '蓝牙设备名称啊测试' }))
+    expect(ok.error).toBeUndefined()
+    expect(ok.plan!.scanData).toHaveLength(2 + 27)
+
+    const over = planBle(config({}, { deviceName: '蓝牙设备名称啊测试汉' }))
+    expect(over.plan).toBeUndefined()
+    expect(over.code).toBe('BLE_NAME_TOO_LONG')
+    expect(over.error).toContain('30 字节')
+  })
+
+  it('GAP 名上限：249 字节返回 BLE_NAME_TOO_LONG 且提示 248', () => {
+    const out = planBle(config({}, { deviceName: 'A'.repeat(249) }))
+    expect(out.plan).toBeUndefined()
+    expect(out.code).toBe('BLE_NAME_TOO_LONG')
+    expect(out.error).toContain('248')
+  })
+
   it('扫描响应仍放不下 → 报错', () => {
     const { plan, error } = planBle(config({}, { deviceName: 'y'.repeat(40) }))
     expect(plan).toBeUndefined()

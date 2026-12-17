@@ -9,6 +9,7 @@ export type BuildProfile = 'release-size' | 'release-speed' | 'release-debug'
 /** IDE 工作区配置产物：none=不生成；vscode=生成 .vscode/settings.json + tasks.json。 */
 export type IdeConfigKind = 'none' | 'vscode'
 
+/** 串行外设和 ADC 可单独选择导出。片内外设由工程启停决定，PWM/MCO 还需生成时钟配置。 */
 export interface CodegenSelection {
   projectSkeleton: boolean
   clock: boolean
@@ -93,6 +94,8 @@ export type ExportAction = 'unchanged' | 'create' | 'update' | 'delete' | 'confl
 export type ConflictResolution = 'skip' | 'overwrite' | 'backup' | 'base-merge'
 
 export interface ExportPlanEntry {
+  /** 过期且已被用户修改，须逐文件明确确认才可删除。 */
+  obsolete?: boolean
   path: string
   group: FileGroup
   action: ExportAction

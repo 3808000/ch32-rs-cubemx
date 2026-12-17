@@ -47,7 +47,7 @@ const halRevUrl = computed(() => {
 })
 /** ch5xx 的芯片 feature 是 family 小写（ch582）；其余用 chip.json 的 halFeature。 */
 const halFeatureLabel = computed(() => (isCh5xx.value ? chip.value.family.toLowerCase() : chip.value.halFeature))
-const storage = computed(() => storagePreview(wizardIsDesktop(), store.projectName))
+const storage = computed(() => storagePreview(wizardIsDesktop(), store.projectName, store.projectFile?.dir))
 
 // ---- Runtime（M6：运行时一等公民） ----
 // features.embassy 驱动生成器（main.rs / 外设 async API / DMA 冲突规则），此前无 UI 开关。
@@ -160,9 +160,9 @@ const generationItems = computed(() => generationItemsFor(backend.value))
 const groupPolicies: { group: string; paths: string; policy: string }[] = [
   {
     group: 'generated',
-    paths: 'src/generated/**',
+    paths: 'src/generated/**、report.html',
     policy:
-      '每次重新生成时重写；磁盘内容与上次生成记录一致时自动覆盖，用户手改过则进入冲突决议（默认跳过）；上次生成、本次不再生成的文件会被删除。',
+      '未修改的文件按生成结果更新或列入删除预览。手改文件进入冲突决议，已停用的手改文件默认保留，只有逐项确认才会删除。',
   },
   {
     group: 'project_file',
@@ -185,7 +185,7 @@ const groupPolicies: { group: string; paths: string; policy: string }[] = [
 const resolutionOptions: { label: string; desc: string }[] = [
   { label: '跳过', desc: '保留磁盘现状（默认）' },
   { label: '覆盖', desc: '写入本次生成内容' },
-  { label: '备份后覆盖', desc: '先写入 .bak，再覆盖' },
+  { label: '备份后覆盖', desc: '先写入 .bak 再覆盖。已有备份时跳过该文件' },
   { label: '标记区合并', desc: '仅 Cargo.toml 有效；其它文件按覆盖处理' },
 ]
 

@@ -285,6 +285,26 @@ describe('骨架（D2）', () => {
     expect(config).toContain('TROUBLE_HOST_DEFAULT_PACKET_POOL_MTU')
   })
 
+  it('BLE 名称边界：29 字节可生成，30 字节返回 BLE_NAME_TOO_LONG 而非角色错误', () => {
+    const withName = (deviceName: string) =>
+      gen(
+        baseConfig({
+          clock: pllClock(6),
+          features: { embassy: true, debugPrint: false, ble: true },
+          ble: { ...DEFAULT_BLE_CONFIG, deviceName },
+        }),
+      )
+    const ok = withName('A'.repeat(29))
+    expect(ok.errors).toEqual([])
+    expect(ok.files.some((f) => f.path === 'src/generated/ble.rs')).toBe(true)
+
+    const bad = withName('A'.repeat(30))
+    expect(bad.files).toEqual([])
+    const codes = bad.errors.map((e) => e.code)
+    expect(codes).toContain('BLE_NAME_TOO_LONG')
+    expect(codes).not.toContain('BLE_ROLE_UNSUPPORTED')
+  })
+
   it('BLE 非 peripheral / LSI → 生成期错误', () => {
     const observer = gen(
       baseConfig({

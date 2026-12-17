@@ -4,7 +4,7 @@
 //  - dmamux：requests[].channel 是 DMAMUX 请求号，物理通道来自 channels[]，
 //    显式配置的通道必须存在且不能被多个请求重复占用。
 import type { DmaData } from '@/model/types'
-import { derivePeripheralUsage } from '@/model/peripherals'
+import { usesPeripheralDma } from '@/model/peripherals'
 import type { PeripheralUsage } from '@/model/peripherals'
 import type { ConflictContext } from './context'
 
@@ -27,7 +27,7 @@ interface DmaDataExt {
 function enabledDmaRequests(usages: PeripheralUsage[]): string[] {
   const out: string[] = []
   for (const u of usages) {
-    if (!u.enabled || u.category === 'adc') continue
+    if (!u.enabled || !usesPeripheralDma(u)) continue
     out.push(`${u.id}_TX`, `${u.id}_RX`)
   }
   return out
@@ -42,7 +42,7 @@ export function runDmaRules(ctx: ConflictContext): void {
   const model = ext.model === 'dmamux' ? 'dmamux' : 'fixed'
   const channels = Array.isArray(ext.channels) ? ext.channels : []
   const channelName = (n: number) => channels.find((c) => c.number === n)?.name ?? `DMA1_CH${n}`
-  const requests = enabledDmaRequests(derivePeripheralUsage(config, data))
+  const requests = enabledDmaRequests(ctx.usages)
   const explicitOf = (request: string) => (config.dma ?? []).find((e) => e.peripheral === request)
 
   // 同一物理通道被多个请求占用（fixed 按数据层固定通道，dmamux 按显式配置）
@@ -56,7 +56,7 @@ export function runDmaRules(ctx: ConflictContext): void {
   if (model === 'fixed') {
     for (const request of requests) {
       const entry = dma.requests.find((x) => x.request === request)
-      if (!entry) continue // 缺映射由 generationErrors 拦截
+      if (!entry) continue // 缺映射由异步生成校验拦截
       const explicit = explicitOf(request)
       if (explicit && explicit.channel !== entry.channel) {
         push({

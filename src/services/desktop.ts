@@ -4,6 +4,8 @@
 export interface NativeFileEntry {
   path: string
   data: string | Uint8Array
+  /** 为 true 时由 Rust 端用 create_new 独占创建（目标已存在则失败）。 */
+  createNew?: boolean
 }
 
 /** 是否运行在 Tauri 桌面壳中（v2 注入 __TAURI_INTERNALS__）。 */
@@ -73,7 +75,11 @@ export async function pickFolderNative(
 export async function writeFolderNative(root: string, files: NativeFileEntry[]): Promise<number> {
   return invoke<number>('write_files', {
     root,
-    files: files.map((f) => ({ path: f.path, contents: encodeEntry(f.data) })),
+    files: files.map((f) => ({
+      path: f.path,
+      contents: encodeEntry(f.data),
+      createNew: f.createNew === true,
+    })),
   })
 }
 
@@ -96,7 +102,7 @@ export async function projectsRootNative(): Promise<string> {
   return invoke<string>('projects_root', {})
 }
 
-/** 读取 UTF-8 文本文件（cube.json / projects.json）。 */
+/** 读取 UTF-8 文本文件（cube.json / projects.json）；仅文件缺失时抛出字符串 NOT_FOUND。 */
 export async function readTextFileNative(path: string): Promise<string> {
   return invoke<string>('read_text_file', { path })
 }
@@ -106,7 +112,20 @@ export async function writeTextFileNative(path: string, text: string): Promise<v
   await invoke('write_file', { path, contents: encodeTextBase64(text) })
 }
 
+/** 独占创建 UTF-8 文本文件（create_new）；目标已存在则失败，不存在的父目录由 Rust 端创建。 */
+export async function createTextFileNative(path: string, text: string): Promise<void> {
+  await invoke('create_text_file', { path, contents: encodeTextBase64(text) })
+}
+
 /** 递归删除工程目录（Rust 端校验必须位于工程库根目录之下）。 */
 export async function removeDirNative(path: string): Promise<void> {
   await invoke('remove_dir', { path })
+}
+
+/** Tauri 会等待处理器完成才销毁窗口，异步写盘失败时保留当前窗口。 */
+export async function guardWindowClose(canClose: () => Promise<boolean>): Promise<() => void> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window')
+  return getCurrentWindow().onCloseRequested(async event => {
+    if (!await canClose()) event.preventDefault()
+  })
 }

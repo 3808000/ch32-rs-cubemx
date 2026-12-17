@@ -1,0 +1,173 @@
+{
+  "baseline": "M20.0 导出基线（基线提交 e5238bb）",
+  "halRev": "a0863ebcc1082f64e508b73d3b944f119b0db77b",
+  "ch5xxHalRev": "875651b693ef437e045d023171adaf052a07525c",
+  "cases": {
+    "ch32v003-blocking": {
+      "chip": "CH32V003F4P6",
+      "runtime": "blocking",
+      "files": {
+        ".cargo/config.toml": "4fc3aee961abdd505c03253efa80c90150b58f5d1cb4d819b5014276dae843a3",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "a1a2955882c6842ae5523da9cc8dde5c718fcc75f8f5e6474e2b389d6ee4f5e4",
+        "README.md": "68b82f1375af02b99d5f996d5140907b7799f2ddd87d0929f13d300cf3475470",
+        "build.rs": "536d8659e9e1ffa23c31353538f22bc6d3e988bc43c2ff5da98a2fae64afa249",
+        "cube.json": "e3e5727614f6b4b8d117450bd659af95b5757fd76fe17bd8538946900b8263bb",
+        "riscv32ec-unknown-none-elf.json": "89d28f73ed27d0d9a70c3f2570b6a3cb4325c5fcecb5d978e777210cd3b22ed4",
+        "rust-toolchain.toml": "56070ffc2a08809ad5dd48b76b35401e59431d4203e6427f18f54f262e75e425",
+        "src/generated/adc.rs": "8eb09c88ef5df26395e06618fa670d3e36e3e364016f8411106fcfe6d3212b8f",
+        "src/generated/clock.rs": "97587cd1e6b2c61c100efce994717569b25f4106e8e46692ad8fc68b578b8df9",
+        "src/generated/exti.rs": "474ffa96120338501cfef96de81251177762149a1b4e481e7dfb23ecd866c121",
+        "src/generated/mod.rs": "671d3b3b8244b4fe64ab24a67c7db7404e67dccb328e2fde8796d19e5e2157e0",
+        "src/generated/pins.rs": "096ca5530754303474a733f58d1be28a5eb50a091243a2605b539ff98c4984b7",
+        "src/generated/usart.rs": "aebbd910e7d1f38e2ee3acc3248d59dfdcfe5e9c13594349b70ed7afe00a7ecc",
+        "src/main.rs": "3a4c54da5271219a1d0968bb761e9778df7266c27f5891bfb9a7556b0c9cdd32"
+      }
+    },
+    "ch32v103-blocking": {
+      "chip": "CH32V103C8T6",
+      "runtime": "blocking",
+      "files": {
+        ".cargo/config.toml": "985ec9df340742d4f0bb22abafc1a7f8bb8a3901db1947f00e4d3e0639ce2ad9",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "97d1314164945c87349522143b3d9289eafefc841133488d7204e6fed04aace9",
+        "README.md": "67116f54d256898d83607065d0aeb7b68ecad06aa0161d442bfb74a9a717da92",
+        "build.rs": "536d8659e9e1ffa23c31353538f22bc6d3e988bc43c2ff5da98a2fae64afa249",
+        "cube.json": "0bc828dba21ff0dabea471bc5c02005de0f9f2f502cb1467ad3a79a5ad2e7da9",
+        "rust-toolchain.toml": "6e457afa0589947428063df04de903563fe3206ded27cb768118e411b9766503",
+        "src/generated/adc.rs": "166799ade876ae1de450e3e114d90879e1c2090a75de41b33273db8306df2357",
+        "src/generated/clock.rs": "1912431bfc4189a9d6cf81feb3f6eef3b6144bd55084d4c7d612050a4280685b",
+        "src/generated/exti.rs": "126b6f6cf6dee1768f1657c1e86e37d026a1dbd573b376b4dd25af8c13da00f0",
+        "src/generated/i2c.rs": "9bb83bb4dd83bda0ce5b62419b227136292e704c01057dc57aabcbc8b54e5c04",
+        "src/generated/mod.rs": "d69533171912962bf5a58a844c09a4d4b13fcc90d1c34d73aad8c37203072bb7",
+        "src/generated/pins.rs": "d7c26d945cecd884440bff6c57832f6bf6cab5cf55c6cd0d10c2b0f65308e732",
+        "src/generated/spi.rs": "6aded5dc8c676ae5d55a457c01e2b237ba010db4fd051098ab3ad0b9a5e4a395",
+        "src/generated/usart.rs": "1184b247065e3411ef9914e47afe614539a05d53dac7ad1a9d3846090b49a908",
+        "src/main.rs": "3a4c54da5271219a1d0968bb761e9778df7266c27f5891bfb9a7556b0c9cdd32"
+      }
+    },
+    "ch32v203-embassy": {
+      "chip": "CH32V203C8T6",
+      "runtime": "embassy",
+      "files": {
+        ".cargo/config.toml": "3d82c74e033e2cd40d7d566312e394161cb6d2fe3fc5b096cb38e47f07a27231",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "0c2c6f25850f3d852d164246ce0f6fe5d7572a70bc55587526b8f36ce2f300f7",
+        "README.md": "63e6403c4e0473956dfdb6ff1459f5c9c5f10702b33251475754146ea2273fca",
+        "build.rs": "536d8659e9e1ffa23c31353538f22bc6d3e988bc43c2ff5da98a2fae64afa249",
+        "cube.json": "08cbc734a5c61dd5ee8e69022380bcf3fc26cab0e815fd6dfc4c8f4e7cb17a4f",
+        "rust-toolchain.toml": "30b443d4dd2f0ec0b6bf3d25304d3a0800d59824028b8dba04cdf10f754942e3",
+        "src/generated/adc.rs": "166799ade876ae1de450e3e114d90879e1c2090a75de41b33273db8306df2357",
+        "src/generated/clock.rs": "b47b829ac6c0b16ba653995386d8264ea20d0de9d355cd05f469361559d580f6",
+        "src/generated/exti.rs": "fa7690d86a03322b8564d249abb17001d8d0b16930673d9e562ec60e97979e97",
+        "src/generated/i2c.rs": "6a9dc039f3b77a1fa916ef53871a2dfb69f395f25b0aa2ee24364e616798dc79",
+        "src/generated/mod.rs": "ebf11fd81275216f64f27c0b70b3302d8f63535bd5ce8b5cb0655c0a097318d2",
+        "src/generated/pins.rs": "c50d15f44a9e9596ff9c322e776cfa8ca6c7437ac1ac20c7e070ad30f326f47f",
+        "src/generated/spi.rs": "a1f4df5a522467fb96e1f3fae6bcd1e966ae5ab04edebbb5974146d733c6baae",
+        "src/generated/usart.rs": "b1525b99ec4e84c2e0776274f281add62a25c2b0fe07e88390bf5ad43c00e567",
+        "src/main.rs": "188a8ce9d4b51194d888d25411abc0b3264562310bc300407d10c4244cd88567"
+      }
+    },
+    "ch32v307-blocking": {
+      "chip": "CH32V307VCT6",
+      "runtime": "blocking",
+      "files": {
+        ".cargo/config.toml": "2e00639e2afc7af14b97033c53bc5c5354515d882a9ca791f366ca01e5c99541",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "ec0a9bfd0b903b2de7be935ffd88e1ee101ba3adb1f615a40e22b2fb46898f9d",
+        "README.md": "fdd2cae38fe8d6fc903f164400fba5a6928e5940848b816de5aedb44c135be24",
+        "build.rs": "536d8659e9e1ffa23c31353538f22bc6d3e988bc43c2ff5da98a2fae64afa249",
+        "cube.json": "3889063d5c6d7a6601e643a1ba837a290ed4c7481ddb2cd385c15cdd91252479",
+        "riscv32imfc-unknown-none-elf.json": "e9445c4010f68c680f35c115c65a9d9481d664bd690bcec3d5998371926bcb9d",
+        "rust-toolchain.toml": "56070ffc2a08809ad5dd48b76b35401e59431d4203e6427f18f54f262e75e425",
+        "src/generated/adc.rs": "166799ade876ae1de450e3e114d90879e1c2090a75de41b33273db8306df2357",
+        "src/generated/clock.rs": "331f9c27ecb9db8ccb2b7a515188864d951904b9008f197bb29ce5cd0ef37b89",
+        "src/generated/exti.rs": "fa7690d86a03322b8564d249abb17001d8d0b16930673d9e562ec60e97979e97",
+        "src/generated/i2c.rs": "9bb83bb4dd83bda0ce5b62419b227136292e704c01057dc57aabcbc8b54e5c04",
+        "src/generated/mod.rs": "b5c06f6f6e744059d97490b6e077b7fbc4dccbc0b29938de8f0ba53d9da00a5a",
+        "src/generated/pins.rs": "5eafc9f52aabddff837670b2d2f1c5fe36a2e04f9d372c5a0032c335f528048a",
+        "src/generated/spi.rs": "6aded5dc8c676ae5d55a457c01e2b237ba010db4fd051098ab3ad0b9a5e4a395",
+        "src/generated/usart.rs": "1184b247065e3411ef9914e47afe614539a05d53dac7ad1a9d3846090b49a908",
+        "src/main.rs": "3a4c54da5271219a1d0968bb761e9778df7266c27f5891bfb9a7556b0c9cdd32"
+      }
+    },
+    "ch32x035-blocking": {
+      "chip": "CH32X035C8T6",
+      "runtime": "blocking",
+      "files": {
+        ".cargo/config.toml": "985ec9df340742d4f0bb22abafc1a7f8bb8a3901db1947f00e4d3e0639ce2ad9",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "f2b7fa97045b9459ef58bbe9adf43d44ae1717e1b4ac2f817a25056b43a8f32d",
+        "README.md": "523bd1b042f80bcc545c021ac2fc2bce8663071ac35db9c9b0552a6a96582896",
+        "build.rs": "536d8659e9e1ffa23c31353538f22bc6d3e988bc43c2ff5da98a2fae64afa249",
+        "cube.json": "6fa9c6942228e15fb8261aa632d32b00ba74de38c71d888a8ba6006676879f59",
+        "rust-toolchain.toml": "6e457afa0589947428063df04de903563fe3206ded27cb768118e411b9766503",
+        "src/generated/adc.rs": "3153322a0dae611a96c413da19577d4c705ad5e71366f6170ae4f939d72199ac",
+        "src/generated/clock.rs": "b0d5c7eb728bf78816d682df5e2520178cecba09bfd9523838b295fe71d633de",
+        "src/generated/exti.rs": "021f63fb45862d2674357af74d38d0eb0d17376cb6aed75c959c9610ec9f132e",
+        "src/generated/i2c.rs": "18ea19e6edc168f0b299d70dd5d6e56dace2fcc107b696b577be59389207f12c",
+        "src/generated/mod.rs": "9ca7dbe098f9e170564b1ce75be04b745f031fdbbcb89240a1db0cceb9548da9",
+        "src/generated/pins.rs": "c50d15f44a9e9596ff9c322e776cfa8ca6c7437ac1ac20c7e070ad30f326f47f",
+        "src/generated/spi.rs": "6aded5dc8c676ae5d55a457c01e2b237ba010db4fd051098ab3ad0b9a5e4a395",
+        "src/generated/usart.rs": "f09850c363372642fd450cb72883a3c81a4ccdda5cbd27fc98f34df5dc82de0f",
+        "src/main.rs": "3a4c54da5271219a1d0968bb761e9778df7266c27f5891bfb9a7556b0c9cdd32"
+      }
+    },
+    "ch32h417-dual": {
+      "chip": "CH32H417QEU6",
+      "runtime": "blocking",
+      "files": {
+        ".cargo/config.toml": "73ffaace5b925f5c4149fbb5f133f12f705ef52354a68dc80061603a32f234b4",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.toml": "07c086b3d26f70e387c002234d56ab7c0ffb886ea9c134147244f8b75f093a55",
+        "README.md": "92020988f66f0c7b556b695ff51a0b6b53ac86b16e3977593021519ede0064d4",
+        "cube.json": "cf1358dd03c022c9da5d1f18ee2056c466cd0a0e084e1830087aca5ab590e792",
+        "rust-toolchain.toml": "2963c36a946c01613f94880a85efd70fad8d958010e65b39e7e9baee43520c6d",
+        "v3f/.cargo/config.toml": "19cf55dac93e7b3af71c3927a2f323518d9f00d43e699f63f3411cdc61ab8b9e",
+        "v3f/Cargo.toml": "6037d788c476da897d99f046567e4d897516b4211448cbb8626f7c410067211e",
+        "v3f/build.rs": "4c272fd9c833c781800f49a95670e907028f307052167c2fe3d9b701f2655061",
+        "v3f/link.x": "d6e6cf7ed87e800f2e9f05162f8e84755afd4bb41801ed4a37bcdf5624c88a0d",
+        "v3f/memory.x": "53437011947e2202f6580ccfcb587c81ada443b7be4db2fae84131df89552367",
+        "v3f/riscv32imafc-unknown-none-elf.json": "a56494c0218c16deb3b679a50857c6438a8a08ffe11c84a1a450382c5f010e5b",
+        "v3f/src/generated/adc.rs": "1f9ec0a552948a7c033e046640b54b7910db702d23313d20c1d52d2472128008",
+        "v3f/src/generated/clock.rs": "a530ce30f683032c5ef66a8cb8e6f17b0ac0be06b2e7f9c2783bae870a9884b7",
+        "v3f/src/generated/mod.rs": "4ea6a9eed8d3031c5022a36bcfc5e229df969b2b6f8dac6c36ba00573106ac39",
+        "v3f/src/generated/pins.rs": "a69fba1c7ed4c725276d1c895c241a53489ec8c7a4034c28117f25d1ef6f9d98",
+        "v3f/src/generated/usart.rs": "b5c0f607f3ea826ca9d8c4359cae68478acd39b9c9e588a9ff8184e6b075307e",
+        "v3f/src/main.rs": "e905ff45dbfae70720fa61955241600f80d41a5a2634405ddeef3b18c02e34f5",
+        "v5f/.cargo/config.toml": "f74c2ed89b2ae2082aa4e87a71f424b4a1f99918125fc25d28fdffc79cfc1ac6",
+        "v5f/Cargo.toml": "786d7e98c5eca84681feeaf899c5779ff869e49393e95807cf5478cd31f90bb8",
+        "v5f/build.rs": "3712ecc83aae20c56c2f4353439a11426bb8b0bd96a9b616971cdb712ead0895",
+        "v5f/memory.x": "9b3a4ce363cabad241b7197fd8893d22f331cc6a9d447b8f2c4c45314687bbd9",
+        "v5f/riscv32imafbc-unknown-none-elf.json": "61eac5e737017fd7932ece1dd4bb7e89d87fefad211c6b42dc0942aad89df9d4",
+        "v5f/src/generated/clock.rs": "a530ce30f683032c5ef66a8cb8e6f17b0ac0be06b2e7f9c2783bae870a9884b7",
+        "v5f/src/generated/mod.rs": "24a43ddaa027715bcf3fe1307d269aef399ec05b9c8a640f2a15bb3de10e273f",
+        "v5f/src/main.rs": "b6472bc6993ec0a648078ac84aee2f1f27dcb91706c7826e65d59b646eaf910e",
+        "xtask/Cargo.toml": "f1265a443ed5da3ad90e0730b5f77f787d09a5a876b431088ff34f176355c188",
+        "xtask/src/main.rs": "7a5fb26284416d6ffbb26fe870064beef387a58b6548832b42ffd9be7611d69e"
+      }
+    },
+    "ch582m-ble": {
+      "chip": "CH582M",
+      "runtime": "embassy",
+      "files": {
+        ".cargo/config.toml": "a374fa0db0d4cf6df14548109b0c2558707c802564f0e9df70873f80ed3a48f4",
+        ".gitignore": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+        "Cargo.lock": "65ca44dcfc98daacb4dd6320a211b6ef25f42720b437a53ece138f49591d5965",
+        "Cargo.toml": "4876e1e3f9f7cb14b7382bf2617992dc04fd1f87dde6e495657382d88287b417",
+        "README.md": "44e0f67f6b072c373d3c34fe11a254d473f39a255bab995e0c420d1c771774c9",
+        "build.rs": "f1dadfc018ed1ce054b7d452181a25553e1da0380d8cd9097ee7d444f9b05e0d",
+        "cube.json": "ebffd3e7c10f78ce199700cc292c2cd1a46d398bfe3189417bf3db13917dae40",
+        "rust-toolchain.toml": "2aab3494f9999a3a70a3c0d4702ee87fde2bbc236bb4d783c7c4418106468354",
+        "src/generated/ble.rs": "d4b470a81365919982034b5c6e2ee8fb9127f61ae4e6c7379980d98fa1677cea",
+        "src/generated/board.rs": "2f2c5a1ed85117eb7078d037df4f7bc8972a1f7ba2cde11082d6f75ffb0b06f4",
+        "src/generated/clock.rs": "fc79e6339576edc07e4c2a19b6e0a94ff0da7058d6ff0952599f33c2bbcfc5c5",
+        "src/generated/diag.rs": "2a9e405ff6612ad034c56d7c91165c8105a6b52e9353bac88f8dc8f765274821",
+        "src/generated/entropy.rs": "e5f0085eeb4f09fb2f1c5b7847626d83999892a06cbb7f0488b25a557aa668e5",
+        "src/generated/mod.rs": "0a0b4ac0f43a00483a3a8ad2cf19ca248ac810e7379e4c3578f558c970c5d53e",
+        "src/generated/pins.rs": "8dd18432cf0f1fad42924f1322cb1057d6dbf41073d935ecf96aee482f64f998",
+        "src/main.rs": "5b441d76603bbbf5cd715471e8831053e497e6f0d9a4b297e307e0bd04dce3a6"
+      }
+    }
+  }
+}

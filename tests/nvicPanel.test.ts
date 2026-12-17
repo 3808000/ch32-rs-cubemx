@@ -46,6 +46,32 @@ describe('NVIC store 中断配置', () => {
     expect(store.config.interrupts).toEqual([{ irq: 'USART1', enabled: true, priority: 4 }])
   })
 
+  it('setInterrupt / removeInterrupt 按规范键匹配并保留设备表原名', () => {
+    const store = useProjectStore()
+    store.switchDevice('CH32H417QEU6')
+    store.setInterrupt('usbpdwakeup', { enabled: true, priority: 4 })
+    expect(store.interrupts).toEqual([{ irq: 'USBPDWakeUP', enabled: true, priority: 4 }])
+    store.setInterrupt('USBPDWAKEUP', { enabled: false })
+    expect(store.interrupts).toEqual([{ irq: 'USBPDWakeUP', enabled: false, priority: 4 }])
+    store.removeInterrupt('usbpdwakeup')
+    expect(store.interrupts).toEqual([])
+  })
+
+  it('导入的 tim2 再关闭 TIM2：统一条目且不再生成 irq.rs', () => {
+    const store = useProjectStore()
+    store.loadConfig({
+      chip: 'CH32V003F4P6',
+      interrupts: [
+        { irq: 'tim2', enabled: true, priority: 4 },
+        { irq: 'TIM2', enabled: true, priority: 5 },
+      ],
+    })
+    expect(store.interrupts).toEqual([{ irq: 'TIM2', enabled: true, priority: 5 }])
+    store.setInterrupt('TIM2', { enabled: false })
+    expect(store.interrupts).toEqual([{ irq: 'TIM2', enabled: false, priority: 5 }])
+    expect(store.config.interrupts).toEqual([{ irq: 'TIM2', enabled: false, priority: 5 }])
+  })
+
   it('resetPinout / switchDevice 清空中断配置', () => {
     const store = useProjectStore()
     store.setInterrupt('USART1', { enabled: true, priority: 1 })
@@ -88,6 +114,25 @@ describe('NvicPanel 渲染', () => {
     expect(html).toContain('EXTI7_0')
     expect(html).toContain('TIM2')
     expect(html.match(/data-irq=/g)).toHaveLength(23)
+  })
+
+  it('重复项按规范键去重：面板摘要与启用数一致', async () => {
+    const pinia = createPinia()
+    const store = useProjectStore(pinia)
+    store.loadConfig({
+      chip: 'CH32V003F4P6',
+      interrupts: [
+        { irq: 'tim2', enabled: true, priority: 4 },
+        { irq: 'TIM2', enabled: false, priority: 4 },
+      ],
+    })
+    const app = createSSRApp(NvicPanel)
+    app.use(pinia)
+    for (const tag of ['el-input', 'el-select', 'el-option', 'el-switch']) app.component(tag, stub('span'))
+    app.component('el-button', stub('button'))
+    const html = await renderToString(app)
+    expect(html).toMatch(/已配置\s*<strong[^>]*>1<\/strong>\s*条中断/)
+    expect(html).toMatch(/启用\s*<strong[^>]*>0<\/strong>\s*条/)
   })
 
   it('切换芯片后 IRQ 行数随数据层变化', async () => {

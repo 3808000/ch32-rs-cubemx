@@ -1,171 +1,90 @@
-// 工程持久化服务：localStorage 读写（控制器不直接做 IO）+ 自动保存订阅。
-// - 浏览器：单槽 localStorage（键名与历史版本兼容，行为逐字节不变）；
-// - 桌面端（M10）：磁盘工程库，cube.json 写入当前工程目录，并同步索引 projects.json；
-//   同时写一份单槽 localStorage 影子快照，保证启动时 controller.restore() 仍可同步恢复。
-// 损坏数据静默判失败，由调用方决定是否提示。
+// 工程目录属于某一次打开的会话。异步任务只能更新自己捕获的文件基线。
 import { watch } from 'vue'
 import type { ProjectConfig } from '@/model/types'
-import { isDesktopApp, readTextFileNative, writeTextFileNative } from '@/services/desktop'
-import {
-  joinFsPath,
-  listLibraryDisk,
-  saveProjectEntryDisk,
-  selectRecentEntries,
-} from '@/services/recentProjects'
+import { createTextFileNative, isDesktopApp, readTextFileNative, writeTextFileNative } from './desktop'
+import { parseProjectFile } from './projectFile'
+import { joinFsPath, projectDirName, saveProjectEntryDisk } from './recentProjects'
 
 const STORAGE_KEY = 'ch32-rs-cubemx:project'
-
-/** 自动保存防抖间隔（M4.1：dirty 变化后 ~2s 落盘）。 */
 export const AUTOSAVE_DEBOUNCE_MS = 2000
-
-/** 最近一次写入 json 的序列化快照：自动保存据此跳过无变化写盘。
- *  手动 saveProject() 也会更新，避免自动保存与 Ctrl+S 重复写入。 */
 let lastSavedText: string | null = null
 
-// ---------- 桌面磁盘后端状态（M10） ----------
-
-/** 当前工程磁盘目录（桌面端）；null = 尚未绑定（浏览器始终为 null）。 */
-let activeProjectDir: string | null = null
-
-/** 桌面端持久化当前目录的 localStorage 键：冷启动后自动保存仍能落到原工程。 */
-const PROJECT_DIR_KEY = 'ch32-rs-cubemx:project-dir'
-
-/** 桌面端最近一次读取/写入的配置快照：供同步 loadProject() 使用。 */
-let diskSnapshot: ProjectConfig | null = null
-
-/** 磁盘异步写失败回调（由 HomeView 接线到 store.notify）。 */
-let saveErrorHandler: ((error: unknown) => void) | null = null
-
-/** 注册磁盘保存失败回调；传 null 取消。 */
-export function setProjectSaveErrorHandler(handler: ((error: unknown) => void) | null): void {
-  saveErrorHandler = handler
+export interface ProjectFile {
+  dir: string
+  /** 原始文本保留缩进和未知字段，用于发现其他程序的写入。 */
+  baseline: string
 }
 
-/** 绑定当前工程目录（打开/新建工程时调用）；null/空白视为解绑。 */
-export function setCurrentProjectDir(dir: string | null): void {
-  const trimmed = (dir ?? '').trim()
-  activeProjectDir = trimmed || null
-  // 仅桌面端持久化（浏览器 localStorage 槽位保持 M4.1 逐字节不变）
-  if (!isDesktopApp()) return
-  try {
-    if (activeProjectDir) localStorage.setItem(PROJECT_DIR_KEY, activeProjectDir)
-    else localStorage.removeItem(PROJECT_DIR_KEY)
-  } catch {
-    /* 存储满/隐私模式：目录绑定仅存活于本次会话 */
-  }
+export interface ProjectSource {
+  config: ProjectConfig
+  file: ProjectFile | null
 }
 
-/** 当前工程目录（未绑定为 null）；桌面端冷启动时从影子键恢复。 */
-export function currentProjectDir(): string | null {
-  if (!activeProjectDir && isDesktopApp()) {
-    try {
-      activeProjectDir = localStorage.getItem(PROJECT_DIR_KEY) || null
-    } catch {
-      activeProjectDir = null
-    }
-  }
-  return activeProjectDir
+function parseConfig(text: string): ProjectConfig {
+  const result = parseProjectFile(text)
+  if ('error' in result) throw new Error(result.error)
+  return result.config
 }
 
-function reportSaveError(error: unknown): void {
-  saveErrorHandler?.(error)
+export async function readDiskProject(dir: string): Promise<ProjectSource> {
+  const baseline = await readTextFileNative(joinFsPath(dir, 'cube.json'))
+  return { config: parseConfig(baseline), file: { dir, baseline } }
 }
 
-/** 保存配置快照。失败时抛出原始异常（存储满/隐私模式等）。
- * 桌面端：写 cube.json + 索引（异步，失败走 setProjectSaveErrorHandler），并镜像单槽 localStorage。
- */
-export function saveProject(config: ProjectConfig): void {
+export async function createDiskProject(config: ProjectConfig, location: string): Promise<ProjectFile> {
+  if (!location.trim()) throw new Error('请选择工程存储位置')
+  const dir = joinFsPath(location, projectDirName(config.projectName))
+  const baseline = JSON.stringify(config)
+  await saveProjectEntryDisk(config, dir, () => createTextFileNative(joinFsPath(dir, 'cube.json'), baseline))
+  return { dir, baseline }
+}
+
+/** 调用方传入独立快照。排队期间前一次写入可能成功，故在队列内部比较基线。 */
+export async function saveProjectToDisk(config: ProjectConfig, file: ProjectFile): Promise<void> {
+  const path = joinFsPath(file.dir, 'cube.json')
   const text = JSON.stringify(config)
-  if (isDesktopApp()) {
-    localStorage.setItem(STORAGE_KEY, text)
-    lastSavedText = text
-    diskSnapshot = config
-    const dir = currentProjectDir()
-    if (dir) {
-      void saveProjectToDisk(config, dir).catch((e) => reportSaveError(e))
+  await saveProjectEntryDisk(config, file.dir, async () => {
+    const current = await readTextFileNative(path)
+    if (current !== file.baseline && current !== text) {
+      throw new Error('磁盘上的 cube.json 已改变，请另存当前配置或重新打开工程')
     }
-    return
-  }
-  localStorage.setItem(STORAGE_KEY, text)
+    if (current !== text) await writeTextFileNative(path, text)
+    file.baseline = text
+  })
+}
+
+/** 浏览器沿用单槽格式。桌面恢复信息与配置一次写入，不拼接旧版独立目录键。 */
+export function saveProject(config: ProjectConfig, file: ProjectFile | null = null): void {
+  const text = JSON.stringify(config)
+  localStorage.setItem(STORAGE_KEY, file ? JSON.stringify({ file }) : text)
   lastSavedText = text
 }
 
-/**
- * 桌面端：把配置写入指定工程目录的 cube.json，并登记/更新磁盘索引。
- * 父目录由 Rust write_file 逐级创建（即“ensure 目录”语义）。
- */
-export async function saveProjectToDisk(
-  config: ProjectConfig,
-  dir: string | null = null,
-): Promise<void> {
-  const target = (dir ?? currentProjectDir() ?? '').trim()
-  if (!target) throw new Error('尚未绑定工程目录')
-  const text = JSON.stringify(config)
-  await writeTextFileNative(joinFsPath(target, 'cube.json'), text)
-  await saveProjectEntryDisk(config, target)
-  setCurrentProjectDir(target)
-  diskSnapshot = config
-  lastSavedText = text
-  // 影子快照：App 启动时 controller.restore() 走同步 loadProject()
-  try {
-    localStorage.setItem(STORAGE_KEY, text)
-  } catch {
-    /* 磁盘写入已成功：localStorage 满时忽略影子快照失败 */
-  }
-}
-
-/**
- * 桌面端：按索引 lastOpened 读取最近工程目录的 cube.json（异步）。
- * 同步 loadProject() 无法等待 invoke，因此由调用方在启动时预热快照。
- */
-export async function loadProjectFromDisk(): Promise<ProjectConfig | null> {
-  if (!isDesktopApp()) return null
-  try {
-    const entry = selectRecentEntries(await listLibraryDisk(), 1)[0]
-    if (!entry) return null
-    const parsed: unknown = JSON.parse(
-      await readTextFileNative(joinFsPath(entry.dir, 'cube.json')),
-    )
-    if (typeof parsed !== 'object' || parsed === null) return null
-    diskSnapshot = parsed as ProjectConfig
-    setCurrentProjectDir(entry.dir)
-    return diskSnapshot
-  } catch {
-    return null
-  }
-}
-
-/**
- * 读取配置快照；不存在或损坏返回 null。
- * 桌面端优先返回已预热的磁盘快照，否则回退单槽 localStorage（兼容旧会话）。
- */
-export function loadProject(): ProjectConfig | null {
-  if (isDesktopApp() && diskSnapshot) {
-    lastSavedText = JSON.stringify(diskSnapshot)
-    return diskSnapshot
-  }
+export function restoreProject(onError?: (message: string) => void): ProjectSource | null {
+  lastSavedText = null
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) {
-      lastSavedText = null
-      return null
-    }
-    const parsed = JSON.parse(raw) as ProjectConfig
-    if (typeof parsed !== 'object' || parsed === null) {
-      lastSavedText = null
-      return null
-    }
-    // 以本服务的序列化格式作为快照基准，避免旧格式（缩进/字段顺序）导致自动保存重复写盘
-    lastSavedText = JSON.stringify(parsed)
-    return parsed
-  } catch {
-    lastSavedText = null
+    if (!raw) return null
+    const stored = JSON.parse(raw)
+    const file = isDesktopApp() && !stored?.version ? stored?.file : null
+    if (file && (typeof file.dir !== 'string' || !file.dir.trim() || typeof file.baseline !== 'string')) return null
+    const config = parseConfig(file ? file.baseline : raw)
+    lastSavedText = JSON.stringify(config)
+    return { file: file || null, config }
+  } catch (error) {
+    onError?.(error instanceof SyntaxError ? '本地快照不是合法的 JSON' : String(error))
     return null
   }
+}
+
+export function loadProject(): ProjectConfig | null {
+  return restoreProject()?.config ?? null
 }
 
 /** 自动保存回调与节奏配置。 */
 export interface AutosaveOptions {
+  /** 应用使用控制器的保存流程，共用手动保存的版本检查和错误提示。 */
+  save?: () => Promise<boolean>
   /** 防抖间隔（毫秒），默认 AUTOSAVE_DEBOUNCE_MS（2000）。 */
   debounceMs?: number
   /** 每次自动保存成功后回调；可用于同步 store.dirty/lastSavedAt（由接线方决定）。 */
@@ -219,40 +138,25 @@ export function startAutosave(
     }
   }
 
-  /** 立即写盘；返回是否真正写入。 */
-  function saveNow(): boolean {
-    if (stopped || !isDirty()) return false
-    let text: string
-    let config: ProjectConfig
+  function saved(): void {
+    if (stopped) return
+    lastSavedAt = Date.now()
+    options.onSaved?.(lastSavedAt)
+  }
+
+  function saveNow(): void {
+    if (stopped || !isDirty()) return
     try {
-      config = getConfig()
-      text = JSON.stringify(config)
-    } catch (e) {
-      options.onError?.(e)
-      return false
-    }
-    if (text === lastSavedText) return false
-    // 桌面端：写当前工程目录的 cube.json；尚未绑定目录时静默跳过（不写 localStorage）
-    const dir = isDesktopApp() ? currentProjectDir() : null
-    if (isDesktopApp() && dir) {
-      void saveProjectToDisk(config, dir).then(
-        () => {
-          lastSavedAt = Date.now()
-          options.onSaved?.(lastSavedAt)
-        },
-        (e) => options.onError?.(e),
-      )
-      return true
-    }
-    if (isDesktopApp()) return false
-    try {
+      if (options.save) {
+        void options.save().then(ok => { if (ok) saved() }, error => options.onError?.(error))
+        return
+      }
+      const config = getConfig()
+      if (JSON.stringify(config) === lastSavedText) return
       saveProject(config)
-      lastSavedAt = Date.now()
-      options.onSaved?.(lastSavedAt)
-      return true
-    } catch (e) {
-      options.onError?.(e)
-      return false
+      saved()
+    } catch (error) {
+      options.onError?.(error)
     }
   }
 
@@ -284,9 +188,13 @@ export function startAutosave(
   )
 
   // 关闭/刷新页面前兜底落盘（localStorage 同步写，可在 beforeunload 中完成）
-  const onBeforeUnload = () => {
+  const onBeforeUnload = (event: BeforeUnloadEvent) => {
     cancelTimer()
     saveNow()
+    if (options.save && isDirty()) {
+      event.preventDefault()
+      event.returnValue = true
+    }
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', onBeforeUnload)

@@ -9,8 +9,8 @@ import { joinFsPath, projectDirName } from '@/services/recentProjects'
 /** 当前工程在浏览器 localStorage 的单槽键（与 projectStorage 服务一致）。 */
 export const PROJECT_STORAGE_SLOT = 'ch32-rs-cubemx:project'
 
-/** 创建载荷：HomeView 收到后依次 setProjectName → switchDevice → 跳 Pinout。
- *  桌面端额外携带 location（存储位置父目录），由父视图拼出工程目录。 */
+/** 创建载荷：由工程控制器构造空白配置并在创建成功后切换。
+ *  桌面端额外携带 location（存储位置父目录），由存储服务拼出工程目录。 */
 export interface CreateProjectPayload {
   chip: string
   name: string
@@ -43,29 +43,32 @@ export interface StoragePreview {
   location: string
   /** 自动生成的只读路径（name 缺省显示 <name> 占位） */
   path: string
-  /** 诚实标注（桌面端磁盘工程库尚未落地） */
+  /** 当前模式的保存行为 */
   note: string
 }
 
-/**
- * 生成存储位置与自动路径预览（M9 纯函数契约，保留给浏览器分支与既有测试）。
- * @param desktop 是否桌面端（isDesktopApp）；当前两分支都落 localStorage，仅文案不同
- * @param name 工程名；空则显示 <name> 占位
- */
-export function storagePreview(desktop: boolean, name = ''): StoragePreview {
+/** 工程设置与向导共用，只有明确绑定目录才显示磁盘路径。 */
+export function storagePreview(desktop: boolean, name = '', dir?: string): StoragePreview {
+  if (desktop && dir) {
+    return {
+      location: dir,
+      path: joinFsPath(dir, 'cube.json'),
+      note: '配置变更后自动保存到当前工程目录。',
+    }
+  }
   const safeName = (name ?? '').trim() || '<name>'
   const path = `localStorage://ch32-rs-cubemx/project/${safeName}`
   if (desktop) {
     return {
-      location: '本机 WebView localStorage（桌面端当前同浏览器存储）',
+      location: '本机 WebView 快照（未绑定目录）',
       path,
-      note: '桌面端磁盘工程库待后续里程碑；当前与浏览器一致，保存在本机 WebView 的 localStorage 槽位。',
+      note: '当前只保存本机快照，不会修改导入的文件。需要独立文件时请另存为。',
     }
   }
   return {
     location: `浏览器 localStorage（槽位 ${PROJECT_STORAGE_SLOT}）`,
     path,
-    note: '纯本地保存，不上传服务器；桌面端磁盘工程库待后续里程碑。',
+    note: '纯本地保存，不上传服务器。',
   }
 }
 

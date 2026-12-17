@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useProjectStore } from '@/controllers/project'
 import { peripheralOfSignal, remapValuesFor, remapsOfPin } from '@/model/device'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import { usePinOverwrite } from '@/components/pinout/usePinOverwrite'
 import { pinStateColors, pinStateLabel, type PinStateId } from '@/model/pins/pinFilter'
 import type { ChipPin, PinAssignment } from '@/model/types'
@@ -45,9 +46,7 @@ const peripheralId = computed(() => {
   if (props.assignment?.mode !== 'AF' || !props.assignment.function) return null
   const id = peripheralOfSignal(props.assignment.function)
   if (!id) return null
-  const p = store.deviceData.peripherals
-  const exists = [...p.usart, ...p.spi, ...p.i2c, ...p.adc].some((i) => i.id === id)
-  return exists ? id : null
+  return findPeripheralDescriptor(store.deviceData.peripherals, id) ? id : null
 })
 
 async function applyAssign(action: () => void, text: string) {

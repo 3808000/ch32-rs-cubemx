@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "主窗口默认能力：原生保存对话框 + 本地导出命令",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:default"]
 }

@@ -3,7 +3,8 @@
 // 菜单只发射命令 key（由 App.vue onMenu 统一处理）；View 菜单直接切 store.activeView。
 import { computed, ref, watch } from 'vue'
 import { useProjectStore, type ViewId } from '@/controllers/project'
-import { listRecent, type RecentProject } from '@/services/recentProjects'
+import { isDesktopApp } from '@/services/desktop'
+import { listRecent, listRecentDisk, type RecentProject } from '@/services/recentProjects'
 import { useHotkeys } from '@/components/common/useHotkeys'
 import UndoRedoButtons from '@/components/common/UndoRedoButtons.vue'
 import {
@@ -54,13 +55,22 @@ const projectOpen = menuVisible('project')
 const viewOpen = menuVisible('view')
 const helpOpen = menuVisible('help')
 
-// 最近工程：每次打开 Project 菜单时从 localStorage 重新读取，保证列表新鲜
-const recentProjects = ref<RecentProject[]>([])
+// 最近工程：桌面与首页共用磁盘索引，避免同名本地快照冒充磁盘工程。
+const recentProjects = ref<Pick<RecentProject, 'id' | 'projectName' | 'chip'>[]>([])
 const recentExpanded = ref(false)
-watch(projectOpen, (open) => {
+watch(projectOpen, async (open) => {
   if (!open) return
-  recentProjects.value = listRecent()
   recentExpanded.value = false
+  if (!isDesktopApp()) {
+    recentProjects.value = listRecent()
+    return
+  }
+  recentProjects.value = []
+  try {
+    recentProjects.value = (await listRecentDisk()).map(({ id, name, chip }) => ({ id, projectName: name, chip }))
+  } catch (error) {
+    store.notify(`读取最近工程失败：${String(error)}`, 'warning')
+  }
 })
 
 const views: { id: ViewId; label: string; icon: unknown }[] = [

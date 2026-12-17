@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Home：动作卡 + 工程库/最近工程（localStorage）+ 工程配置导入 + 自动保存挂载
+// Home：动作卡 + 工程库/最近工程（localStorage）+ 工程配置导入
 import { computed, onMounted, ref } from 'vue'
 import {
   Clock,
@@ -16,20 +16,17 @@ import ChipPicker from '@/components/home/ChipPicker.vue'
 import CreateProjectWizard, {
   type CreateProjectPayload,
 } from '@/components/home/CreateProjectWizard.vue'
+import type { ProjectConfig } from '@/model/types'
 import { useProjectStore } from '@/controllers/project'
-import { isDesktopApp, readTextFileNative } from '@/services/desktop'
-import { parseProjectFile, readFileAsText } from '@/services/projectFile'
+import { isDesktopApp } from '@/services/desktop'
 import {
   getLibrary,
-  getRecent,
-  joinFsPath,
   libraryProjectId,
   LibraryConflictError,
   listLibrary,
   listLibraryDisk,
   listRecent,
   listRecentDisk,
-  projectDirName,
   removeLibrary,
   removeLibraryDisk,
   removeRecent,
@@ -37,18 +34,9 @@ import {
   renameLibrary,
   renameLibraryDisk,
   saveToLibrary,
-  touchRecent,
-  touchRecentDisk,
   type DiskProjectEntry,
 } from '@/services/recentProjects'
-import {
-  AUTOSAVE_DEBOUNCE_MS,
-  currentProjectDir as activeProjectDir,
-  saveProjectToDisk,
-  setCurrentProjectDir,
-  setProjectSaveErrorHandler,
-  startAutosave,
-} from '@/services/projectStorage'
+import { AUTOSAVE_DEBOUNCE_MS } from '@/services/projectStorage'
 
 /** 工程库/最近工程卡片视图模型：浏览器 localStorage 与桌面索引统一渲染。 */
 interface ProjectCard {
@@ -83,27 +71,11 @@ const autosaveStatus = computed(() => {
   return '自动保存已开启'
 })
 const autosaveHint = isDesktop
-  ? `配置变更后约 ${AUTOSAVE_DEBOUNCE_MS / 1000} 秒自动写入当前工程目录的 cube.json（未绑定目录时跳过）`
+  ? `配置变更后约 ${AUTOSAVE_DEBOUNCE_MS / 1000} 秒自动写入当前工程目录的 cube.json（独立导入只存本机快照）`
   : `配置变更后约 ${AUTOSAVE_DEBOUNCE_MS / 1000} 秒自动写入浏览器 localStorage`
 
 // HomeView 由 v-if 控制，每次回到 Home 都会重新挂载并刷新列表。
-// 自动保存订阅跨视图存活：startAutosave 幂等，组件卸载时不 stop（否则离开 Home 即失效）。
-onMounted(() => {
-  void refreshLists()
-  // 磁盘异步写失败（目录不可写/索引损坏等）统一回到 store 通知
-  setProjectSaveErrorHandler((e) => store.notify(`工程保存失败：${errorText(e)}`, 'error'))
-  startAutosave(() => store.config, () => store.dirty, {
-    debounceMs: AUTOSAVE_DEBOUNCE_MS,
-    onSaved: (at) => {
-      // 与控制器 save() 语义一致：自动落盘后清除 dirty 并记录时间。
-      // 服务层不直接依赖 store，由接线方同步状态。
-      store.$patch({ dirty: false, lastSavedAt: at })
-    },
-    onError: (e) => {
-      store.notify(`自动保存失败：${errorText(e)}`, 'error')
-    },
-  })
-})
+onMounted(refreshLists)
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -161,47 +133,33 @@ async function openDiskProject(card: ProjectCard): Promise<void> {
     return
   }
   try {
-    const result = parseProjectFile(await readTextFileNative(joinFsPath(card.dir, 'cube.json')))
-    if ('error' in result) {
-      ElMessage.error(result.error)
-      return
-    }
-    setCurrentProjectDir(card.dir)
-    // openConfig → loadConfig 置 projectOpened 并跳转 Pinout
-    store.openConfig(result.config)
-    await touchRecentDisk(card.id)
+    await store.switchProject({ kind: 'disk', dir: card.dir, id: card.id })
     await refreshLists()
-    ElMessage.success(`已打开 ${result.config.projectName}（${result.config.chip}）`)
+    ElMessage.success(`已打开 ${store.projectName}（${store.chip}）`)
   } catch (e) {
     ElMessage.error(`打开工程失败：${errorText(e)}`)
   }
 }
 
-/** 打开最近工程：桌面端走磁盘索引，浏览器重新读取完整 config。 */
-async function openRecentProject(id: string): Promise<void> {
-  if (isDesktop) {
-    const recent = recentProjects.value.find((r) => r.id === id)
-    if (!recent) {
-      await refreshLists()
-      ElMessage.warning('该最近工程已被移除')
-      return
-    }
-    await openDiskProject(recent)
-    return
+async function openSnapshot(config: ProjectConfig) {
+  try {
+    await store.switchProject({ kind: 'config', config })
+    ElMessage.success(`已打开 ${config.projectName}（${config.chip}）`)
+  } catch (error) {
+    ElMessage.error(errorText(error))
   }
-  const recent = getRecent(id)
-  if (!recent) {
-    await refreshLists()
-    ElMessage.warning('该最近工程已被移除')
-    return
-  }
-  store.openConfig(recent.config)
-  touchRecent(recent.config)
-  await refreshLists()
-  ElMessage.success(`已打开 ${recent.projectName}（${recent.chip}）`)
 }
 
-/** 从最近列表移除：桌面端只清 lastOpened（保留工程库与磁盘目录）。 */
+/** 打开最近工程：桌面端走磁盘索引，浏览器重新读取完整 config。 */
+async function openRecentProject(id: string): Promise<void> {
+  try {
+    await store.switchProject({ kind: 'recent', id })
+  } catch (error) {
+    ElMessage.error(errorText(error))
+    await refreshLists()
+  }
+}
+
 async function removeRecentProject(id: string): Promise<void> {
   if (isDesktop) await removeRecentDisk(id)
   else removeRecent(id)
@@ -224,11 +182,12 @@ async function confirmSaveLibrary(): Promise<void> {
     ElMessage.warning('请输入工程名称')
     return
   }
+  const { sessionId, revision } = store
   const config = { ...store.config, projectName: name }
   const duplicate = libraryProjects.value.some(
     (p) => p.id === libraryProjectId(config.chip, name),
   )
-  if (duplicate) {
+  if (duplicate && !isDesktop) {
     try {
       await ElMessageBox.confirm(
         `工程库中已存在「${name}」（${config.chip}）。覆盖后旧配置不可恢复，是否继续？`,
@@ -239,21 +198,23 @@ async function confirmSaveLibrary(): Promise<void> {
       return // 用户取消
     }
   }
+  if (store.sessionId !== sessionId || store.revision !== revision) return
   savingLibrary.value = true
   try {
     if (isDesktop) {
       // 桌面端：写当前工程目录（cube.json + 索引）；未绑定目录时提示先打开/新建
-      const dir = activeProjectDir()
-      if (!dir) {
+      if (!store.projectFile) {
         ElMessage.warning('当前工程未绑定磁盘目录，请先新建或从工程库打开工程')
         return
       }
-      await saveProjectToDisk(config, dir)
+      if (!await store.save(name)) {
+        ElMessage.error('工程未保存，请查看通知')
+        return
+      }
     } else {
       saveToLibrary(config, { overwrite: duplicate })
+      if (store.projectName !== name) store.setProjectName(name)
     }
-    // 库内名称与当前工程名保持一致（交给自动保存写入单槽/磁盘）
-    if (store.projectName !== name) store.setProjectName(name)
     showSaveLibrary.value = false
     await refreshLists()
     ElMessage.success(duplicate ? `已覆盖工程「${name}」` : `已保存工程「${name}」`)
@@ -277,10 +238,7 @@ async function openLibraryProject(project: ProjectCard): Promise<void> {
     ElMessage.warning('该工程已从库中移除')
     return
   }
-  store.openConfig(entry.config)
-  touchRecent(entry.config)
-  await refreshLists()
-  ElMessage.success(`已打开 ${entry.projectName}（${entry.chip}）`)
+  await openSnapshot(entry.config)
 }
 
 /** 删除工程库条目：桌面端递归删目录（Rust 路径守卫）+ 索引移除。 */
@@ -296,8 +254,13 @@ async function deleteLibraryProject(project: ProjectCard): Promise<void> {
     return // 用户取消
   }
   try {
-    if (isDesktop) await removeLibraryDisk(project.id)
-    else removeLibrary(project.id)
+    if (isDesktop) {
+      if (!project.dir || project.dir === store.projectFile?.dir) {
+        ElMessage.warning('请先切换到其他工程再删除当前磁盘工程')
+        return
+      }
+      await removeLibraryDisk(project.id, project.dir)
+    } else removeLibrary(project.id)
     await refreshLists()
     ElMessage.success(`已从工程库删除「${project.projectName}」`)
   } catch (e) {
@@ -321,16 +284,20 @@ async function confirmRenameLibrary(): Promise<void> {
     return
   }
   try {
-    const updated = isDesktop
-      ? await renameLibraryDisk(renameId.value, name)
-      : renameLibrary(renameId.value, name)
-    const updatedName = 'name' in updated ? updated.name : updated.projectName
-    if (store.chip === updated.chip && store.projectName === renameOldName.value) {
-      store.setProjectName(updatedName)
+    const target = libraryProjects.value.find(p => p.id === renameId.value)
+    if (isDesktop && target?.dir && target.dir === store.projectFile?.dir) {
+      if (!await store.save(name)) throw new Error('当前工程重命名未保存，请查看通知')
+    } else if (isDesktop) {
+      await renameLibraryDisk(renameId.value, name)
+    } else {
+      const updated = renameLibrary(renameId.value, name)
+      if (store.chip === updated.chip && store.projectName === renameOldName.value) {
+        store.setProjectName(updated.projectName)
+      }
     }
     showRenameLibrary.value = false
     await refreshLists()
-    ElMessage.success(`已重命名工程「${updatedName}」`)
+    ElMessage.success(`已重命名工程「${name}」`)
   } catch (e) {
     if (e instanceof LibraryConflictError) ElMessage.warning(e.message)
     else ElMessage.error(`重命名失败：${errorText(e)}`)
@@ -353,36 +320,13 @@ function openWizardFromPicker(chip: string) {
   openCreateWizard(chip)
 }
 
-/**
- * 向导 Create project：纯本地秒建（无联网 setup 步），随后进入 Pinout。
- * 桌面端先落盘 cube.json + 索引，再绑定当前目录并置 projectOpened（空态契约）。
- */
 async function createProject(payload: CreateProjectPayload): Promise<void> {
-  store.setProjectName(payload.name)
-  store.switchDevice(payload.chip)
-  if (isDesktop) {
-    const location = payload.location?.trim()
-    if (!location) {
-      ElMessage.error('缺少工程存储位置，请重新选择')
-      return
-    }
-    const dir = joinFsPath(location, projectDirName(payload.name))
-    try {
-      await saveProjectToDisk(
-        { ...store.config, projectName: payload.name, chip: payload.chip },
-        dir,
-      )
-    } catch (e) {
-      ElMessage.error(`创建工程失败：${errorText(e)}`)
-      return
-    }
-    setCurrentProjectDir(dir)
+  try {
+    await store.switchProject({ kind: 'new', ...payload })
+    showCreateWizard.value = false
+  } catch (error) {
+    ElMessage.error(`创建工程失败：${errorText(error)}`)
   }
-  store.markProjectOpened()
-  store.setView('pinout')
-  store.notify(`已创建 ${payload.name}（${payload.chip}）`, 'info')
-  showCreateWizard.value = false
-  if (isDesktop) await refreshLists()
 }
 
 function openProject() {
@@ -408,17 +352,8 @@ async function importProjectFile(file: File) {
   if (importing.value) return
   importing.value = true
   try {
-    const result = parseProjectFile(await readFileAsText(file))
-    if ('error' in result) {
-      ElMessage.error(result.error)
-      return
-    }
-    // 导入的配置没有磁盘工程目录：解绑，避免自动保存覆盖上一个工程
-    setCurrentProjectDir(null)
-    store.openConfig(result.config)
-    touchRecent(result.config)
-    if (isDesktop) await refreshLists()
-    ElMessage.success(`已导入 ${result.config.projectName}（${result.config.chip}）`)
+    await store.switchProject({ kind: 'file', file })
+    ElMessage.success(`已导入 ${store.projectName}（${store.chip}）`)
   } catch (err) {
     ElMessage.error(`读取工程配置失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {

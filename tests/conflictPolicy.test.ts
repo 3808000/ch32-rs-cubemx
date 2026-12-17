@@ -187,7 +187,9 @@ describe('planFolderExecution：逐文件决议 > 策略默认 > 组默认', () 
     )
     expect(execution.written).toBe(0)
     expect(execution.skipped).toBe(1)
-    expect(execution.writes.map((w) => w.path)).toEqual([MANIFEST_PATH])
+    // M21.1：清单单独最后写入，不再混在工程文件 writes 里
+    expect(execution.writes).toEqual([])
+    expect(execution.manifestWrite.path).toBe(MANIFEST_PATH)
   })
 
   it('update 档下 generated conflict 默认覆盖（无逐文件决议）', async () => {
@@ -219,7 +221,8 @@ describe('planFolderExecution：逐文件决议 > 策略默认 > 组默认', () 
     )
     expect(execution.written).toBe(0)
     expect(execution.skipped).toBe(1)
-    expect(execution.writes.map((w) => w.path)).toEqual([MANIFEST_PATH])
+    expect(execution.writes).toEqual([])
+    expect(execution.manifestWrite.path).toBe(MANIFEST_PATH)
   })
 
   it('切换 BLE 时阻止损坏现有入口，迁移后同步 cube.json 与生成区', async () => {
@@ -240,7 +243,8 @@ describe('planFolderExecution：逐文件决议 > 策略默认 > 组默认', () 
     const migrated = { ...disk, 'src/main.rs': 'fn main() { generated::init(p); }' }
     const execution = await planFolderExecution(prepared, plan, migrated, null, undefined)
     expect(execution.deletes).toEqual(['src/generated/ble.rs'])
-    expect(execution.writes.map((write) => write.path)).toEqual(['cube.json', MANIFEST_PATH])
+    expect(execution.writes.map((write) => write.path)).toEqual(['cube.json'])
+    expect(execution.manifestWrite.path).toBe(MANIFEST_PATH)
     expect(execution.writes[0].data).toBe(JSON.stringify(CONFIG))
     await expect(planFolderExecution(
       preparedOf([], oldConfig),

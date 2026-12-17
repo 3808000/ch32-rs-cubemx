@@ -114,6 +114,36 @@ describe('USART AF 推导', () => {
     )
     expect(usages.find((x) => x.id === 'USART1')!.remap).toBe(3)
   })
+
+  it('显式 remap 为 0 时也优先于引脚推断', () => {
+    const usages = derivePeripheralUsage(
+      makeConfig([af('PC0', 'USART1_TX'), af('PC1', 'USART1_RX')], {
+        peripherals: { USART1: { enabled: true, params: {}, remap: 0 } },
+      }),
+      data,
+    )
+    expect(usages.find((usage) => usage.id === 'USART1')?.remap).toBe(0)
+  })
+})
+
+describe('ADC 共享模拟引脚', () => {
+  it.each(['CH32V203C8T6', 'CH32V307VCT6'])('%s 按实例顺序分配共享引脚', (chip) => {
+    const chipData = getDeviceData(chip)
+    const pins = [analog('PA0', 'ADC_IN0')]
+    const implicit = derivePeripheralUsage(makeConfig(pins, { chip }), chipData)
+    const explicit = derivePeripheralUsage(makeConfig(pins, {
+      chip,
+      peripherals: { ADC2: { enabled: true, params: {} } },
+    }), chipData)
+
+    expect(implicit.find((usage) => usage.id === 'ADC1')).toMatchObject({
+      enabled: true,
+      pins: [{ role: 'ADC_IN0', pin: 'PA0', signal: 'ADC_IN0' }],
+    })
+    expect(implicit.find((usage) => usage.id === 'ADC2')).toMatchObject({ enabled: false, pins: [] })
+    expect(explicit.find((usage) => usage.id === 'ADC1')).toEqual(implicit.find((usage) => usage.id === 'ADC1'))
+    expect(explicit.find((usage) => usage.id === 'ADC2')).toMatchObject({ enabled: true, pins: [] })
+  })
 })
 
 describe('显式启用（无引脚）', () => {

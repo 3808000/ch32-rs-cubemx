@@ -86,6 +86,9 @@ export function useHistory(): UseHistoryReturn {
     { deep: true, flush: 'sync' },
   )
 
+  // 会话提交发生在所有配置写入之后，包括同芯片新建、导入和恢复。
+  watch(() => store.sessionId, reset, { flush: 'sync' })
+
   // 芯片变化 → 历史重置。先清空栈，随后同批 sync 变更（switchDevice/loadConfig 的清理与写入）
   // 会在合并窗口内收敛为一条「新芯片当前态」基线；抑制期内（undo 跨芯片写回）不重置。
   watch(
@@ -102,7 +105,7 @@ export function useHistory(): UseHistoryReturn {
   function applySnapshot(snapshot: ProjectConfig): void {
     suppressing = true
     try {
-      store.loadConfig(snapshot)
+      store.loadConfig(cloneConfig(snapshot))
       store.markDirty()
     } finally {
       suppressing = false

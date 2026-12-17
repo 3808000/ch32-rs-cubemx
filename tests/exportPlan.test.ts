@@ -209,6 +209,68 @@ describe('buildExportPlan', () => {
   })
 })
 
+describe('buildExportPlan 过期 generated 文件（M21.1：手改默认保留）', () => {
+  it('手改（磁盘哈希 ≠ 基线）→ conflict + obsolete:true，默认 skip', async () => {
+    const manifest = await manifestOf([
+      { path: 'src/generated/usart.rs', group: 'generated', data: 'usart v1' },
+    ])
+    const plan = await buildExportPlan(
+      [entry('src/generated/pins.rs', 'generated', 'pins')],
+      manifest,
+      { 'src/generated/usart.rs': 'user edited usart', 'src/generated/pins.rs': 'pins' },
+    )
+    expect(plan.find((e) => e.path === 'src/generated/usart.rs')).toEqual({
+      path: 'src/generated/usart.rs',
+      group: 'generated',
+      action: 'conflict',
+      obsolete: true,
+      resolution: 'skip',
+    })
+  })
+
+  it('groupDefaults.generated=overwrite 也不改变过期手改的默认 skip', async () => {
+    const manifest = await manifestOf([
+      { path: 'src/generated/usart.rs', group: 'generated', data: 'usart v1' },
+    ])
+    const plan = await buildExportPlan(
+      [entry('src/generated/pins.rs', 'generated', 'pins')],
+      manifest,
+      { 'src/generated/usart.rs': 'user edited usart', 'src/generated/pins.rs': 'pins' },
+      { generated: 'overwrite' },
+    )
+    const obsolete = plan.find((e) => e.path === 'src/generated/usart.rs')
+    expect(obsolete?.obsolete).toBe(true)
+    expect(obsolete?.resolution).toBe('skip')
+  })
+
+  it('文件已不存在 → 不产生 delete 条目（无需删除）', async () => {
+    const manifest = await manifestOf([
+      { path: 'src/generated/usart.rs', group: 'generated', data: 'usart v1' },
+    ])
+    const plan = await buildExportPlan(
+      [entry('src/generated/pins.rs', 'generated', 'pins')],
+      manifest,
+      { 'src/generated/pins.rs': 'pins' },
+    )
+    expect(plan.find((e) => e.path === 'src/generated/usart.rs')).toBeUndefined()
+    expect(summarizeExportPlan(plan).delete).toBe(0)
+  })
+
+  it('伪造清单把 main.rs / .bak 标为 generated 也不得列入删除', async () => {
+    const manifest = await manifestOf([
+      { path: 'src/main.rs', group: 'generated', data: 'user main' },
+      { path: 'src/generated/pins.rs.bak', group: 'generated', data: 'backup' },
+      { path: 'Cargo.toml', group: 'generated', data: '[package]' },
+    ])
+    const plan = await buildExportPlan(
+      [entry('src/generated/pins.rs', 'generated', 'pins')],
+      manifest,
+      { 'src/main.rs': 'user main', 'src/generated/pins.rs.bak': 'backup', 'Cargo.toml': '[package]', 'src/generated/pins.rs': 'pins' },
+    )
+    expect(plan.filter((e) => e.action === 'delete' || e.obsolete)).toEqual([])
+  })
+})
+
 describe('buildExportPlan 的 groupDefaults（M8 类别级策略）', () => {
   it('conflict 条目 resolution 取 groupDefaults[group]', async () => {
     const plan = await buildExportPlan(

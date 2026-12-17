@@ -6,15 +6,12 @@
 // + 分段 P-256 ECDH」。BLE 启动前采集板端熵并执行健康检查。
 import type { Conflict, GeneratedFile, ProjectConfig } from '@/model/types'
 import { BLE_STATIC_ADDRESS_HINT, parseBleStaticAddress } from '@/model/conflicts/rules/bleRules'
+import { planBleAdvertising } from '@/model/ble/advertising'
 import { DEFAULT_BLE_CONFIG, DEFAULT_WCHBLE_ADDRESS } from '@/model/types/project'
 import { render } from '../render'
 import { BLE_BOARD_RS_TPL, BLE_DIAG_RS_TPL, BLE_RS_TPL } from './templates/bleRs'
 import { ENTROPY_RS_TPL } from './templates/entropyRs'
 
-/** 广播/扫描响应负载上限（legacy advertising，含 TLV 头）。 */
-const BLE_PAYLOAD_MAX = 31
-const NAME_TLV_TYPE = 0x09
-const FLAGS_TLV = [0x02, 0x01, 0x06]
 /** wchble 安全候选：LE 1M、ATT MTU 64。包池另为 SMP 公钥预留 69 字节。 */
 export const WCHBLE_MTU = 64
 export const WCHBLE_VALUE_MAX = WCHBLE_MTU - 3
@@ -37,12 +34,14 @@ export interface BlePlan {
   notes: string[]
 }
 
-function tlv(type: number, payload: number[]): number[] {
-  return [payload.length + 1, type, ...payload]
+export interface BlePlanResult {
+  plan?: BlePlan
+  error?: string
+  code?: Conflict['code']
 }
 
-/** 从 BleConfig 计算广播/扫描响应；名字放不下时返回错误描述。 */
-export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string; code?: Conflict['code'] } {
+/** 从 BleConfig 计算广播/扫描响应；名字放不下时返回共享规划的错误码与描述。 */
+export function planBle(config: ProjectConfig): BlePlanResult {
   const ble = config.ble ?? DEFAULT_BLE_CONFIG
   if (ble.role !== 'peripheral') {
     return {
@@ -58,25 +57,9 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
     }
   }
 
-  const name = ble.deviceName ?? DEFAULT_BLE_CONFIG.deviceName
-  const nameBytes = [...new TextEncoder().encode(name)]
-  const nameTlv = tlv(NAME_TLV_TYPE, nameBytes)
-  const uuidTlv = tlv(0x03, [ble.serviceUuid16 & 0xff, (ble.serviceUuid16 >> 8) & 0xff])
-  const notes: string[] = []
-
-  let advData = [...FLAGS_TLV, ...uuidTlv, ...nameTlv]
-  let scanData: number[] = []
-  if (advData.length > BLE_PAYLOAD_MAX) {
-    // 完整名放扫描响应，广播包只留 flags + 服务 UUID。
-    advData = [...FLAGS_TLV, ...uuidTlv]
-    scanData = nameTlv
-    if (scanData.length > BLE_PAYLOAD_MAX) {
-      return {
-        error: `设备名 UTF-8 ${nameBytes.length} 字节，超过扫描响应 ${BLE_PAYLOAD_MAX} 字节上限（最多 ${BLE_PAYLOAD_MAX - 2} 字节）；请缩短设备名`,
-      }
-    }
-    notes.push(`设备名 ${nameBytes.length} 字节超过广播包余量，已放入扫描响应（SCAN_RSP）`)
-  }
+  const advertised = planBleAdvertising(ble)
+  if ('error' in advertised) return advertised
+  const { name, advData, scanData, notes } = advertised
 
   let address: number[]
   if (ble.macSource === 'custom') {
@@ -111,24 +94,23 @@ export function planBle(config: ProjectConfig): { plan?: BlePlan; error?: string
 
 const hex = (n: number) => `0x${(n & 0xffff).toString(16).toUpperCase()}`
 
-/** 渲染 BLE 生成区的三个文件。 */
-export function renderBle(config: ProjectConfig): {
+/** 缺 plan 时统一的错误判定（validate 与调用方共用，避免诊断分支重复）。 */
+export function blePlanError(planned: BlePlanResult): Conflict | null {
+  if (planned.plan) return null
+  return {
+    code: planned.code ?? 'BLE_ROLE_UNSUPPORTED',
+    level: 'error',
+    message: planned.error ?? 'wchble 生成计划无效',
+  }
+}
+
+export interface BleRenderResult {
   files: GeneratedFile[]
   notes: string[]
-  error?: Conflict
-} {
-  const { plan, error, code } = planBle(config)
-  if (!plan) {
-    return {
-      files: [],
-      notes: [],
-      error: {
-        code: code ?? 'BLE_ROLE_UNSUPPORTED',
-        level: 'error',
-        message: error ?? 'wchble 生成计划无效',
-      },
-    }
-  }
+}
+
+/** 渲染 BLE 生成区四个文件（只接有效 plan；缺 plan 由 blePlanError 先行判定）。 */
+export function renderBle(plan: BlePlan): BleRenderResult {
   const vars = {
     name: plan.name.replace(/["\\\p{Cc}]/gu, (character) => {
       if (character === '"' || character === '\\') return `\\${character}`

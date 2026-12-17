@@ -8,6 +8,7 @@
 //   pack/user_code 已存在不覆盖），conflict 默认跳过；
 // - 导出结束写回 manifest（ZIP 与目录导出都写），便于下次跨会话比较。
 import JSZip from 'jszip'
+import { changedExportPath } from './exportSnapshot'
 import {
   BLE_VENDOR_SCRIPT,
   TROUBLE_VENDOR_ZIP,
@@ -42,6 +43,7 @@ import {
 } from '@/services/desktop'
 import {
   buildExportPlan,
+  isDeletableGeneratedPath,
   normalizeRelPath,
   summarizeExportPlan,
   type DiskSnapshot,
@@ -78,17 +80,22 @@ export async function prepareExport(
   selection: CodegenSelection,
   includeMain: boolean,
 ): Promise<PreparedExport> {
+  // 配置含 Vue 响应式对象。按工程 JSON 格式在第一次 await 前固定内容。
+  config = JSON.parse(JSON.stringify(config))
   const result = generateProject(config, data, { ...selection })
   if (result.errors.length > 0) {
     throw new ExportBlockedError(result.errors[0].message)
   }
-  // 单核为 src/main.rs，双核 workspace 为 <核>/src/main.rs：都算用户区
-  const files = result.files.filter((f) => !/(^|\/)src\/main\.rs$/.test(f.path) || includeMain)
+  // 单核为 src/main.rs，双核 workspace 为 <核>/src/main.rs：都算用户区。
+  // M21.1：按文件组过滤，xtask/src/main.rs 是构建工具（project_file），不随 includeMain 移除。
+  const files = result.files.filter(
+    (f) => includeMain || (f.group ?? classifyFileGroup(f.path)) !== 'user_code',
+  )
   const snapshot: Record<string, string> = {}
   for (const f of files) snapshot[f.path] = f.content
 
   const vendorEntries: { path: string; data: Uint8Array }[] = []
-  // 实际后端由 config.halBackend / 芯片默认决定；退役的 ch58x-hal 已由 resolveHalBackend 归一为 ch5xx-hal
+  // 实际后端由工程配置和芯片默认值决定。
   const backend = resolveHalBackend(config, data)
 
   const extractZip = async (zipName: string): Promise<void> => {
@@ -159,19 +166,33 @@ export function folderExportHint(): string {
 }
 
 /** 按 'a/b/c.rs' 逐级建目录并写入内容（File System Access API）。 */
-async function writeFileAt(root: FsDirectoryHandleLike, path: string, data: string | Uint8Array): Promise<void> {
+async function writeFileAt(root: FsDirectoryHandleLike, { path, data, createNew }: FolderWrite): Promise<void> {
   const segments = path.split('/').filter(Boolean)
   const fileName = segments.pop()
   if (!fileName) return
   let dir = root
   for (const seg of segments) dir = await dir.getDirectoryHandle(seg, { create: true })
-  const file = await dir.getFileHandle(fileName, { create: true })
+  // 浏览器无独占创建接口。缩短二次读盘与实际创建的间隔，尤其保护入口和备份。
+  if (createNew) {
+    try {
+      await dir.getFileHandle(fileName)
+      throw new ExportBlockedError(`${path} 已存在，请重新预览后再导出`)
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error
+    }
+  }
+  const file = await dir.getFileHandle(fileName, { create: !!createNew })
   const writable = await file.createWritable()
   await writable.write(data)
   await writable.close()
 }
 
-/** 删除 'a/b/c.rs'（仅用于 generated 组清理）；父目录/文件不存在视为成功。 */
+/** 目录 IO 错误是否为「不存在」（与 Rust remove_file 的宽容行为对齐）。 */
+function isNotFoundError(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { name?: string }).name === 'NotFoundError'
+}
+
+/** 删除 'a/b/c.rs'（仅用于 generated 组清理）；不存在视为成功，其它失败必须抛出。 */
 async function removeFileAt(root: FsDirectoryHandleLike, path: string): Promise<void> {
   const segments = path.split('/').filter(Boolean)
   const fileName = segments.pop()
@@ -180,20 +201,22 @@ async function removeFileAt(root: FsDirectoryHandleLike, path: string): Promise<
   for (const seg of segments) {
     try {
       dir = await dir.getDirectoryHandle(seg)
-    } catch {
-      return
+    } catch (e) {
+      if (isNotFoundError(e)) return
+      throw e
     }
   }
   try {
     await dir.removeEntry(fileName)
-  } catch {
-    // 文件已不存在：与 Rust remove_file 行为一致，视为成功
+  } catch (e) {
+    // 文件已不存在：视为成功；权限等真实失败如实上报（M21.1）
+    if (!isNotFoundError(e)) throw e
   }
 }
 
 /** 递归读取目录现状；跳过 target/ 与 .git/（与桌面端一致）。 */
 async function readBrowserDisk(root: FsDirectoryHandleLike): Promise<DiskSnapshot> {
-  const disk: DiskSnapshot = {}
+  const disk: DiskSnapshot = Object.create(null)
   async function walk(dir: FsDirectoryHandleLike, prefix: string): Promise<void> {
     for await (const child of dir.values()) {
       if ('values' in child) {
@@ -220,9 +243,9 @@ export function isAbortError(e: unknown): boolean {
 export interface FolderExportInspection {
   plan: ExportPlanEntry[]
   summary: ExportPlanSummary
-  /** 目标目录现状（write 时复用，避免二次读盘） */
+  /** 目标目录现状，用于写入前与最新内容比对 */
   disk: DiskSnapshot
-  /** 目录是否可读；false 时退化为「全量创建 + 提示」 */
+  /** 目录是否可读；M21.1 起读失败直接中止，成功时恒为 true（字段保留兼容） */
   readable: boolean
   /** 是否读到有效的上次 manifest */
   manifestFound: boolean
@@ -233,14 +256,11 @@ export interface FolderExportInspection {
 export type ConflictResolutions = Record<string, ConflictResolution>
 
 export interface FolderWriteOptions {
-  /** inspect() 得到的 plan；不传则 write 内部重新读取并构建 */
+  /** 最后一次异步检查后、首次文件操作前复核当前工程和选项。 */
+  isCurrent?: () => boolean
+  /** 预览计划和快照只用于判断是否过期，实际操作总是根据新读取的目录计算。 */
   plan?: ExportPlanEntry[]
-  /** inspect() 读到的目录现状 */
   disk?: DiskSnapshot
-  /** inspect() 读到的 manifest（null = 无有效清单） */
-  manifest?: ExportManifest | null
-  /** inspect() 的目录可读性 */
-  readable?: boolean
   /** 用户在冲突 UI 中的逐项选择；未列出的 conflict 按 groupDefaults / 组默认处理 */
   resolutions?: ConflictResolutions
   /** 类别级冲突策略默认值（M8）；逐文件 resolutions 优先，未传时与 M1 行为一致 */
@@ -253,8 +273,12 @@ export interface FolderExportResult {
   readable: boolean
   /** 实际写入的工程文件数（不含 manifest 与 .bak 备份） */
   written: number
-  /** 实际删除的 generated 文件数 */
+  /** 实际删除成功的 generated 文件数 */
   deleted: number
+  /** 实际写入的路径（含备份，不含清单），供 UI 展示 */
+  actualWrites: string[]
+  /** 实际删除的路径，供 UI 展示 */
+  actualDeletes: string[]
   /** 按组策略/冲突选择跳过、以及 unchanged 的文件数 */
   skipped: number
   /** 生成 .bak 备份数 */
@@ -360,12 +384,16 @@ import { mergeCargoToml } from '@/services/tomlMerge'
 interface FolderWrite {
   path: string
   data: string | Uint8Array
+  /** 新建文件（含备份）标记；桌面端据此走仅创建语义，已有文件不标记（M21.1） */
+  createNew?: boolean
 }
 
 interface FolderPlanExecution {
   deletes: string[]
   backups: FolderWrite[]
+  /** 工程文件写入（不含清单；清单由 manifestWrite 最后单独落盘） */
   writes: FolderWrite[]
+  manifestWrite: FolderWrite
   written: number
   deleted: number
   skipped: number
@@ -383,6 +411,8 @@ interface FolderPlanExecution {
  * - user_code：已存在永不覆盖（硬保护，不受类别级策略影响）。
  * M8：conflict 默认 resolution = 逐文件 resolutions > groupDefaults[group] > 组原有默认；
  * 不传 groupDefaults 时行为与 M1 完全一致。
+ * M21.1：跳过冲突（任何组）保留生成器最后一次实际写入的基线，无历史则不认领；
+ * 过期 generated（obsolete）默认保留手改，仅显式 resolutions[path]=overwrite 才删除。
  */
 export async function planFolderExecution(
   prepared: PreparedExport,
@@ -404,25 +434,43 @@ export async function planFolderExecution(
   const backups: FolderWrite[] = []
   const writes: FolderWrite[] = []
   const finalData = new Map<string, { group: FileGroup; data: string | Uint8Array }>()
-  // conflict 被跳过、且属于 generated 的文件：manifest 保留旧条目（而不是记录磁盘哈希），
-  // 这样下次导出仍会再次提示冲突，避免静默覆盖用户改动。
+  // conflict 被跳过的文件（任何组）：manifest 保留旧条目（而不是记录磁盘哈希），
+  // 这样下次导出仍会再次提示冲突，避免静默覆盖用户改动；无旧条目则不认领。
   const preserveOldEntry = new Set<string>()
   let written = 0
   let skipped = 0
 
+  /** 跳过写盘：conflict（含 obsolete）保留旧基线；非冲突跳过记录磁盘现状（与基线一致）。 */
+  const skipEntry = (path: string, group: FileGroup, item: ExportPlanEntry): void => {
+    skipped++
+    if (item.action === 'conflict') {
+      if (manifestByPath.has(path)) preserveOldEntry.add(path)
+    } else if (diskByPath.has(path)) {
+      finalData.set(path, { group, data: diskByPath.get(path)! })
+    }
+  }
+
   for (const item of plan) {
     if (item.action !== 'delete') continue
-    // 防御：只允许删除 generated 组
-    if (item.group !== 'generated') {
+    const path = normalizeRelPath(item.path)
+    // 防御：只允许删除 generated 组，路径须在生成区白名单内（不信任清单），且磁盘仍在
+    if (item.group !== 'generated' || !isDeletableGeneratedPath(path) || !diskByPath.has(path)) {
       skipped++
       continue
     }
-    deletes.push(normalizeRelPath(item.path))
+    deletes.push(path)
   }
 
   for (const item of plan) {
     if (item.action === 'delete') continue
     const path = normalizeRelPath(item.path)
+    // 过期 generated（M21.1）：默认保留用户手改；仅显式逐文件 overwrite 才删除
+    if (item.obsolete) {
+      if (!diskByPath.has(path)) skipped++ // 文件已不存在：清单自然移除
+      else if (resolutions?.[path] === 'overwrite' && isDeletableGeneratedPath(path)) deletes.push(path)
+      else skipEntry(path, item.group, item)
+      continue
+    }
     const input = inputByPath.get(path)
     if (!input) {
       skipped++
@@ -440,9 +488,11 @@ export async function planFolderExecution(
       continue
     }
 
-    // create（或 plan 与磁盘不一致时）：直接写入
-    if (item.action === 'create' || !exists) {
-      writes.push({ path, data: input.data })
+    if (item.action === 'create' && exists) {
+      throw new ExportBlockedError(`${path} 已存在，请重新预览`)
+    }
+    if (!exists) {
+      writes.push({ path, data: input.data, createNew: true })
       finalData.set(path, { group, data: input.data })
       written++
       continue
@@ -479,9 +529,7 @@ export async function planFolderExecution(
     }
 
     if (mode === 'skip') {
-      skipped++
-      if (group === 'generated' && item.action === 'conflict') preserveOldEntry.add(path)
-      else if (exists) finalData.set(path, { group, data: diskData! })
+      skipEntry(path, group, item)
       continue
     }
 
@@ -491,14 +539,22 @@ export async function planFolderExecution(
       const generatedText = decodeText(input.data)
       const merged = mergeCargoToml(existingText, generatedText)
       if (merged === existingText) {
-        skipped++
-        finalData.set(path, { group, data: diskData! })
+        // 合并无变化等同跳过：conflict 时同样保留旧基线，不认领用户内容
+        skipEntry(path, group, item)
         continue
       }
       dataToWrite = merged
     }
     // 非 Cargo 文件的 base-merge 没有标记区可合并：按覆盖处理（UI 有说明）
-    if (mode === 'backup') backups.push({ path: `${path}.bak`, data: diskData! })
+    if (mode === 'backup') {
+      const bakPath = `${path}.bak`
+      // 已有备份永不被静默覆盖：无法安全备份时跳过本次写入
+      if (diskByPath.has(bakPath)) {
+        skipEntry(path, group, item)
+        continue
+      }
+      backups.push({ path: bakPath, data: diskData!, createNew: true })
+    }
 
     writes.push({ path, data: dataToWrite })
     finalData.set(path, { group, data: dataToWrite })
@@ -517,7 +573,7 @@ export async function planFolderExecution(
     if (path === MANIFEST_PATH || finalData.has(path) || inputByPath.has(path)) continue
     if (oldEntry.group === 'generated') continue
     if (!diskByPath.has(path)) continue
-    manifestInputs.push({ path, group: oldEntry.group, data: diskByPath.get(path)! })
+    preserveOldEntry.add(path)
   }
 
   const nextManifest = await buildManifest(manifestInputs, prepared.config, GENERATOR)
@@ -528,12 +584,18 @@ export async function planFolderExecution(
     }
   }
   nextManifest.files.sort((a, b) => a.path.localeCompare(b.path))
-  writes.push({ path: MANIFEST_PATH, data: serializeManifest(nextManifest) })
+  // 清单最后单独写入（M21.1）：工程文件全部落盘后才更新，失败时不得提前认领
+  const manifestWrite: FolderWrite = {
+    path: MANIFEST_PATH,
+    data: serializeManifest(nextManifest),
+    ...(diskByPath.has(MANIFEST_PATH) ? {} : { createNew: true }),
+  }
 
   return {
     deletes,
     backups,
     writes,
+    manifestWrite,
     written,
     deleted: deletes.length,
     skipped,
@@ -542,39 +604,35 @@ export async function planFolderExecution(
   }
 }
 
-/** 目录 IO 抽象：读现状 + 执行写/删操作（桌面与浏览器各自实现）。 */
+/** 目录 IO 抽象：读现状 / 删单文件 / 批量写（桌面与浏览器各自实现）。 */
 interface FolderIo {
   read(): Promise<DiskSnapshot>
-  apply(execution: FolderPlanExecution): Promise<void>
+  /** 删除单个文件；不存在视为成功，其它失败必须抛出（由上层如实报告）。 */
+  remove(path: string): Promise<void>
+  write(files: FolderWrite[]): Promise<void>
 }
 
 function createFolderTarget(root: string, io: FolderIo): FolderExportTarget {
+  async function readDisk(): Promise<DiskSnapshot> {
+    try {
+      return await io.read()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new ExportBlockedError(`目标目录读取失败，已中止目录导出以保护已有文件（${message}）。请改用 ZIP 导出。`)
+    }
+  }
   return {
     root,
-    inspect: async (prepared, options) => {
-      let disk: DiskSnapshot
-      try {
-        disk = await io.read()
-      } catch {
-        // 读取失败时沿用通用目录导出的全量创建行为。
-        return inspectPrepared(prepared, {}, false, options?.groupDefaults)
-      }
-      return inspectPrepared(prepared, disk, true, options?.groupDefaults)
-    },
+    inspect: async (prepared, options) =>
+      inspectPrepared(prepared, await readDisk(), true, options?.groupDefaults),
     write: async (prepared, options) => {
-      let disk = options?.disk
-      let readable = options?.readable ?? true
-      if (!disk) {
-        try {
-          disk = await io.read()
-        } catch {
-          disk = {}
-          readable = false
-        }
+      const disk = await readDisk()
+      const manifest = readManifestFromDisk(disk)
+      const plan = await buildExportPlan(flatten(prepared), manifest, disk, options?.groupDefaults)
+      if (options?.disk) {
+        const changed = changedExportPath(options.disk, disk, options.plan ?? [], plan)
+        if (changed) throw new ExportBlockedError(`${changed} 已变化，请重新预览后再导出`)
       }
-      const manifest = options?.manifest !== undefined ? options.manifest : readManifestFromDisk(disk)
-      const plan =
-        options?.plan ?? (await buildExportPlan(flatten(prepared), manifest, disk, options?.groupDefaults))
       const execution = await planFolderExecution(
         prepared,
         plan,
@@ -583,16 +641,30 @@ function createFolderTarget(root: string, io: FolderIo): FolderExportTarget {
         options?.resolutions,
         options?.groupDefaults,
       )
-      await io.apply(execution)
+      if (options?.isCurrent && !options.isCurrent()) throw new ExportBlockedError('预览已失效，请重新生成')
+      // 任一删除失败直接中止，清单不更新
+      for (const path of execution.deletes) {
+        try {
+          await io.remove(path)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          throw new Error(`删除 ${path} 失败，已中止导出（清单未更新）：${msg}`)
+        }
+      }
+      await io.write([...execution.backups, ...execution.writes])
+      // 清单最后更新
+      await io.write([execution.manifestWrite])
       return {
         root,
-        readable,
+        readable: true,
         written: execution.written,
-        deleted: execution.deleted,
+        deleted: execution.deletes.length,
         skipped: execution.skipped,
         backedUp: execution.backups.length,
         manifestWritten: execution.manifestWritten,
         summary: execution.summary,
+        actualWrites: [...execution.backups, ...execution.writes].map((f) => f.path),
+        actualDeletes: execution.deletes,
       }
     },
   }
@@ -650,14 +722,18 @@ export async function pickExportFolder(): Promise<FolderExportTarget | null> {
     return createFolderTarget(dir, {
       read: async () => {
         const files = await readFolderNative(dir)
-        const disk: DiskSnapshot = {}
+        const disk: DiskSnapshot = Object.create(null)
         for (const f of files) disk[f.path] = f.data
         return disk
       },
-      apply: async (execution) => {
-        for (const path of execution.deletes) await removeFileNative(dir, path)
-        const files = [...execution.backups, ...execution.writes]
-        if (files.length > 0) await writeFolderNative(dir, files)
+      remove: (path) => removeFileNative(dir, path),
+      write: async (files) => {
+        if (files.length === 0) return
+        // createNew 仅标记新建文件（含备份）；已有文件不标记（桌面端据此走仅创建语义）
+        await writeFolderNative(
+          dir,
+          files.map((f) => ({ path: f.path, data: f.data, ...(f.createNew ? { createNew: true } : {}) })),
+        )
       },
     })
   }
@@ -667,10 +743,9 @@ export async function pickExportFolder(): Promise<FolderExportTarget | null> {
   const dir = await picker.call(window, { mode: 'readwrite' })
   return createFolderTarget(dir.name, {
     read: () => readBrowserDisk(dir),
-    apply: async (execution) => {
-      for (const path of execution.deletes) await removeFileAt(dir, path)
-      for (const backup of execution.backups) await writeFileAt(dir, backup.path, backup.data)
-      for (const write of execution.writes) await writeFileAt(dir, write.path, write.data)
+    remove: (path) => removeFileAt(dir, path),
+    write: async (files) => {
+      for (const f of files) await writeFileAt(dir, f)
     },
   })
 }

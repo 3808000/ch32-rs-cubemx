@@ -36,6 +36,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
 })
 const clockLib = await server.ssrLoadModule('/src/model/clock/index.ts')
+const { isOnChipDriver, ON_CHIP_DRIVERS } = await server.ssrLoadModule('/src/model/peripherals/onChipDrivers.ts')
 // M16：树模型/布局（diagram 覆盖与走线校验）
 const treeLib = await server.ssrLoadModule('/src/model/clock/tree/index.ts')
 
@@ -170,7 +171,8 @@ function validateDevice(dir) {
     }
     for (const [k, spec] of Object.entries(ic.params)) validateParam(`i2c.${ic.id}.${k}`, spec)
   }
-  // 双向差集（仅限外设引脚信号；TIMER/MCO 等不在 peripherals.json 建模，允许 remap 多出）
+  // 双向差集（仅限外设引脚信号；未建模的 TIMER/MCO 等允许 remap 多出；
+  // M21：onChip 声明 remaps 的 AF 实例信号同样参与双向校验）
   for (const sig of periSignals) {
     if (!remapSignals.has(sig)) err('peripherals.json', `信号 ${sig} 在 remap.json 缺失`)
   }
@@ -187,6 +189,80 @@ function validateDevice(dir) {
       if (!periAdc.has(ch)) err('chip.json', `ADC 通道 ${ch}（${pin}）在 peripherals.json 缺失`)
     }
     for (const [k, spec] of Object.entries(adc.params)) validateParam(`adc.${adc.id}.${k}`, spec)
+  }
+  // ---- 3a. 片内外设实例（可选；M20.3 如 IWDG；M21 声明 remaps 的 AF 实例如 TIM2 PWM / RCC MCO）----
+  if (peripherals.onChip !== undefined) {
+    if (!Array.isArray(peripherals.onChip)) err('peripherals.json', 'onChip 必须是数组')
+    else {
+      const ids = new Set(
+        [...(peripherals.usart ?? []), ...(peripherals.spi ?? []), ...(peripherals.i2c ?? []), ...(peripherals.adc ?? [])].map((i) => i.id),
+      )
+      const onChipIds = new Set()
+      const sourceIds = new Set(clock.sources.map((s) => s.id))
+      // 派生定时器域引用（频率由时钟模型 pclk1Tim/pclk2Tim 给出，不在 sources 中）
+      const derivedClockIds = new Set(['APB1_TIMER', 'APB2_TIMER'])
+      const remapMax = chip.remapModel === 'per_pin_af' ? 15 : 255
+      for (const oc of peripherals.onChip) {
+        const ctx = `onChip.${oc.id}`
+        if (typeof oc.id !== 'string' || oc.id.trim() === '') { err('peripherals.json', 'onChip.id 必须是非空字符串'); continue }
+        if (ids.has(oc.id) || onChipIds.has(oc.id)) err('peripherals.json', `${ctx}: id 与已有外设重复`)
+        onChipIds.add(oc.id)
+        if (!isOnChipDriver(oc.driver)) {
+          err('peripherals.json', `${ctx}: 不支持 driver=${String(oc.driver)}，可选值为 ${Object.keys(ON_CHIP_DRIVERS).join('、')}`)
+        }
+        if (oc.clockSource !== undefined && (typeof oc.clockSource !== 'string' || (!sourceIds.has(oc.clockSource) && !derivedClockIds.has(oc.clockSource)))) {
+          err('peripherals.json', `${ctx}: clockSource ${oc.clockSource} 不在 clock.json sources 或派生定时器域（APB1_TIMER/APB2_TIMER）中`)
+        }
+        if (oc.categoryKey !== undefined && (typeof oc.categoryKey !== 'string' || oc.categoryKey.trim() === '')) {
+          err('peripherals.json', `${ctx}: categoryKey 必须是非空字符串`)
+        }
+        if (oc.timerBits !== undefined && oc.timerBits !== 16 && oc.timerBits !== 32) {
+          err('peripherals.json', `${ctx}: timerBits 只能是 16 或 32`)
+        }
+        // M21：AF remap 表（存在即 pinModel='af'）：逐角色与 remap.json 三元组双向一致
+        const roleUnion = new Set()
+        if (oc.remaps !== undefined) {
+          if (!Array.isArray(oc.remaps) || oc.remaps.length === 0) err('peripherals.json', `${ctx}: remaps 必须是非空数组`)
+          else {
+            const seenRemaps = new Set()
+            for (const row of oc.remaps) {
+              const rctx = `${ctx} remap${row.remap}`
+              if (!Number.isInteger(row.remap) || row.remap < 0 || row.remap > remapMax) {
+                err('peripherals.json', `${rctx}: remap 必须 0..${remapMax} 整数`)
+              }
+              if (seenRemaps.has(row.remap)) err('peripherals.json', `${rctx}: remap 档重复`)
+              seenRemaps.add(row.remap)
+              if (!row.roles || typeof row.roles !== 'object' || Array.isArray(row.roles) || Object.keys(row.roles).length === 0) {
+                err('peripherals.json', `${rctx}: roles 必须是非空角色→引脚映射`)
+                continue
+              }
+              for (const [role, pin] of Object.entries(row.roles)) {
+                if (!/^[a-z][a-z0-9]*$/.test(role)) err('peripherals.json', `${rctx}: 角色键 ${role} 必须是小写字母数字（如 ch1/mco）`)
+                roleUnion.add(role)
+                const signal = `${oc.id}_${role.toUpperCase()}`
+                periSignals.add(signal)
+                checkPin(pin, `${rctx} ${role}`)
+                const hit = remap.entries.find((e) => e.pin === pin && e.signal === signal && e.remap === row.remap)
+                if (!hit) err('peripherals.json', `${signal} @ ${pin} remap${row.remap} 在 remap.json 中不存在`)
+              }
+            }
+          }
+        }
+        if (oc.coreRoles !== undefined) {
+          if (!Array.isArray(oc.coreRoles) || oc.coreRoles.length === 0) err('peripherals.json', `${ctx}: coreRoles 必须是非空数组`)
+          else {
+            if (oc.remaps === undefined) err('peripherals.json', `${ctx}: 声明 coreRoles 必须同时声明 remaps（AF 引脚模型）`)
+            for (const role of oc.coreRoles) {
+              if (typeof role !== 'string' || !roleUnion.has(role)) err('peripherals.json', `${ctx}: coreRoles 角色 ${role} 不在 remaps 角色表内`)
+            }
+          }
+        } else if (oc.remaps !== undefined) {
+          err('peripherals.json', `${ctx}: 声明 remaps 必须同时声明 coreRoles（激活时自动分配的核心角色）`)
+        }
+        for (const [k, spec] of Object.entries(oc.params ?? {})) validateParam(`${ctx}.${k}`, spec)
+      }
+      ok(`片内外设 ${peripherals.onChip.length} 个（driver/clockSource/remaps/coreRoles/参数通过）`)
+    }
   }
   ok('peripherals 与 remap/chip 双向一致，参数默认值合法')
 
@@ -312,6 +388,7 @@ function validateParam(ctx, spec) {
     err('peripherals.json', `${ctx}: 默认值 ${spec.default} 不在 options 内`)
   }
   if (spec.kind === 'number') {
+    if (spec.integer && !Number.isInteger(spec.default)) err('peripherals.json', `${ctx}: integer 参数默认值必须为整数`)
     if (spec.min !== undefined && spec.default < spec.min) err('peripherals.json', `${ctx}: 默认值低于 min`)
     if (spec.max !== undefined && spec.default > spec.max) err('peripherals.json', `${ctx}: 默认值高于 max`)
   }

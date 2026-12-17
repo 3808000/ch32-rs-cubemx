@@ -29,12 +29,12 @@ export function renderSpi(config: ProjectConfig, usages: PeripheralUsage[]): Per
     const frequencyHz = Number(u.params.frequency ?? 1_000_000)
 
     const nss = nssModel && u.pins.some((p) => p.role === 'nss') ? nssModel : null
-    fields.push({ name: u.id.toLowerCase(), type: `spi::${typeName}`, init: `spi::${initFn}(${[`p.${u.id}`, `p.${sck}`, `p.${mosi}`, `p.${miso}`].join(', ')})` })
+    fields.push({ name: u.id.toLowerCase(), type: `spi::${typeName}`, call: `spi::${initFn}(${[`p.${u.id}`, `p.${sck}`, `p.${mosi}`, `p.${miso}`].join(', ')})` })
     if (nss) {
       fields.push({
         name: nss.field,
         type: `spi::${nss.typeName}`,
-        init: `spi::${nss.initFn}(p.${nss.pin})`,
+        call: `spi::${nss.initFn}(p.${nss.pin})`,
       })
     }
 

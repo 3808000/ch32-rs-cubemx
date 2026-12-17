@@ -45,7 +45,7 @@ export function renderI2c(usages: PeripheralUsage[]): PeriModule | null {
     fields: instances.map((i) => ({
       name: i.id.toLowerCase(),
       type: `i2c::${i.typeName}`,
-      init: `i2c::${i.initFn}(${[`p.${i.peri}`, `p.${i.scl}`, `p.${i.sda}`].join(', ')})`,
+      call: `i2c::${i.initFn}(${[`p.${i.peri}`, `p.${i.scl}`, `p.${i.sda}`].join(', ')})`,
     })),
   }
 }

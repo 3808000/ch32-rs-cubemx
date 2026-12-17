@@ -18,6 +18,7 @@ import { resolveSelectValue } from '@/components/clock/inlineEdit'
 import type { ClockNodeControl, ClockTreeNode } from '@/model/clock/tree'
 import type { ClockIssue, ClockPreset, PeripheralClockFreq } from '@/model/types'
 import { requestPeripheralFocus } from '@/components/peripherals/peripheralFocus'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 
 const props = withDefaults(
   defineProps<{
@@ -88,9 +89,7 @@ const periSpec = computed(() => {
   const id = props.node?.periId
   const key = control.value?.paramKey
   if (!id || !key) return null
-  const data = store.deviceData.peripherals
-  const all = [...data.usart, ...data.spi, ...data.i2c, ...data.adc]
-  const inst = all.find((i) => i.id === id)
+  const inst = findPeripheralDescriptor(store.deviceData.peripherals, id)
   return inst?.params[key] ?? null
 })
 

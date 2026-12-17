@@ -1,15 +1,14 @@
 // 用户保留引脚规则（M4.7/M8）：mode=RESERVED 的引脚不做电气配置，
 // 若仍被已启用外设占用或启用 EXTI → error 阻止导出（生成器侧另有纵深防御跳过）。
-import { derivePeripheralUsage } from '@/model/peripherals'
 import type { ConflictContext } from './context'
 
 export function runReservedRules(ctx: ConflictContext): void {
-  const { config, data, pins, push } = ctx
+  const { usages, pins, push } = ctx
   const reserved = pins.filter((a) => a.mode === 'RESERVED')
   if (reserved.length === 0) return
 
   const occupied = new Map<string, string>()
-  for (const usage of derivePeripheralUsage(config, data)) {
+  for (const usage of usages) {
     if (!usage.enabled) continue
     for (const p of usage.pins) occupied.set(p.pin, usage.id)
   }
