@@ -5,7 +5,7 @@ import type {
   PeripheralsData,
   Conflict,
 } from '@/model/types'
-import { MODE_PARAM_KEY, modesOf, type PeripheralMode } from './modes'
+import { filterParamsForMode, MODE_PARAM_KEY, modesOf, selectedMode, type PeripheralMode } from './modes'
 
 export type PeriKind = 'usart' | 'spi' | 'i2c' | 'adc' | 'onChip'
 
@@ -28,12 +28,14 @@ export interface PeripheralDescriptor {
   pinModel: 'af' | 'analog' | 'none'
   /** 分类键：connectivity / analog / timers / system 等；片内实例可由数据 categoryKey 覆盖。 */
   categoryKey: string
-  /** 片内实例驱动标识（如 'iwdg' / 'pwm' / 'mco'）；非片内为 undefined。 */
+  /** 片内实例驱动标识（如 'iwdg' / 'timer' / 'mco'）；非片内为 undefined。 */
   driver?: string
   /** 片内实例时钟源引用（如 'LSI' / 'APB1_TIMER'）；非片内为 undefined。 */
   clockSource?: string
   /** 定时器计数位宽（片内 PWM 实例声明；缺省 16）。 */
   timerBits?: 16 | 32
+  /** 更新事件在本芯片中断表中的向量名。 */
+  updateIrq?: string
 }
 
 export const PERI_KIND_META: Record<PeriKind, {
@@ -118,6 +120,7 @@ function descriptorOf(entry: PeripheralEntry): PeripheralDescriptor {
       driver: instance.driver,
       clockSource: instance.clockSource,
       timerBits: instance.timerBits,
+      updateIrq: instance.updateIrq,
     }
   }
   if (kind === 'adc') return { ...base, remaps: [], channels: instance.channels }
@@ -186,7 +189,9 @@ export function peripheralParamConflicts(
   params: Record<string, string | number | boolean>,
 ): Conflict[] {
   const out: Conflict[] = []
-  for (const [key, spec] of Object.entries(desc.params)) {
+  const mode = params[MODE_PARAM_KEY]
+  const active = selectedMode(desc.modes, params)
+  for (const [key, spec] of filterParamsForMode(Object.entries(desc.params), active)) {
     // HAL 波特率和频率均以整数传入，旧器件表尚未显式标注 integer。
     const value = Object.hasOwn(params, key) ? params[key] : spec.default
     const issue = parameterIssue(spec, value) ?? (
@@ -201,7 +206,6 @@ export function peripheralParamConflicts(
       parameter: key,
     })
   }
-  const mode = params[MODE_PARAM_KEY]
   if (mode !== undefined && !desc.modes.some(m => m.id === mode && m.codegen !== false)) {
     out.push({
       code: 'PERIPHERAL_PARAM_INVALID', level: 'error', peripheral: desc.id, parameter: MODE_PARAM_KEY,

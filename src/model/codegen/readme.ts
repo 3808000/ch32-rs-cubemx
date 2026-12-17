@@ -8,7 +8,9 @@ import type {
   ProjectConfig,
 } from '@/model/types'
 import { computeClock, matchPreset, mergeClockConfig } from '@/model/clock'
-import { derivePeripheralUsage, type PeripheralUsage } from '@/model/peripherals'
+import { derivePeripheralUsage } from '@/model/peripherals'
+import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
+import { filterParamsForMode, MODE_PARAM_KEY, selectedMode } from '@/model/peripherals/modes'
 import { HAL_REV } from './halRev'
 import { VSCODE_DEBUG_NOTE } from './templates/ideConfig'
 import { render } from './render'
@@ -36,6 +38,13 @@ const FILE_DESCS: Record<string, string> = {
   'src/generated/spi.rs': 'SPI 初始化',
   'src/generated/i2c.rs': 'I2C 初始化',
   'src/generated/adc.rs': 'ADC 初始化（通道=引脚字段）',
+  'src/generated/irq.rs': '中断向量使能与优先级设置',
+  'src/generated/iwdg.rs': '独立看门狗初始化',
+  'src/generated/mco.rs': '时钟输出初始化',
+  'src/generated/complementary_pwm.rs': '互补 PWM 输出与定时器共享死区设置',
+  'src/generated/pwm.rs': '定时器 PWM 输出初始化',
+  'src/generated/timer.rs': '定时器周期更新中断和事件计数',
+  'src/generated/encoder.rs': '正交编码器输入（count 读数、is_downcounting 方向、reset 清零）',
 }
 
 const TOOL_NAME = 'ch32-rs-CubeMX'
@@ -159,12 +168,6 @@ function pinModeText(p: PinAssignment): string {
   return detail.length > 0 ? `${parts.join(' / ')}（${detail.join(', ')}）` : parts.join(' / ')
 }
 
-function peripheralParams(u: PeripheralUsage): string {
-  const keys = Object.keys(u.params).sort()
-  if (keys.length === 0) return '—'
-  return keys.map((k) => `${k}=${u.params[k]}`).join(', ')
-}
-
 /** 引脚占用表：按封装物理位号排序（数据层 number）。 */
 function buildPinTable(config: ProjectConfig, data: DeviceData): string {
   const byName = new Map<string, { number: number }>()
@@ -200,15 +203,28 @@ function buildClockTable(config: ProjectConfig, data: DeviceData): string {
   return ['| 时钟域 | 频率 |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${fmtMhz(v)} |`)].join('\n')
 }
 
-/** 外设实例表：仅列已启用实例（derivePeripheralUsage 的同一份推导结果）。 */
-function buildPeripheralTable(config: ProjectConfig, data: DeviceData): string {
-  const usages = derivePeripheralUsage(config, data).filter((u) => u.enabled)
-  if (usages.length === 0) return '当前未启用 USART/SPI/I2C/ADC 实例。'
-  const rows = usages.map((u) => {
-    const signals = u.pins.length > 0 ? u.pins.map((p) => p.role.toUpperCase()).join(' / ') : '—'
-    const pins = u.pins.length > 0 ? u.pins.map((p) => p.pin).join(' / ') : '—'
-    return `| ${cell(u.id)} | ${cell(signals)} | ${cell(pins)} | ${cell(u.remap)} | ${cell(peripheralParams(u))} |`
+/** README 和 HTML 报告共用未转义的行数据，仅展示当前模式生效的参数。 */
+export function peripheralReportRows(config: ProjectConfig, data: DeviceData) {
+  return derivePeripheralUsage(config, data).filter(u => u.enabled).map(u => {
+    const desc = findPeripheralDescriptor(data.peripherals, u.id)
+    const mode = selectedMode(desc?.modes ?? [], u.params)
+    const { [MODE_PARAM_KEY]: opMode, ...values } = u.params
+    const entries = filterParamsForMode(Object.entries(values), mode)
+    if (opMode !== undefined) entries.push([MODE_PARAM_KEY, opMode])
+    const params = Object.fromEntries(entries)
+    return [
+      u.id,
+      u.pins.map(p => p.role.toUpperCase()).join(' / '),
+      u.pins.map(p => p.pin).join(' / '),
+      u.remap,
+      Object.keys(params).sort().map(key => `${key}=${params[key]}`).join(', '),
+    ]
   })
+}
+
+function buildPeripheralTable(config: ProjectConfig, data: DeviceData): string {
+  const rows = peripheralReportRows(config, data).map(row => `| ${row.map(cell).join(' | ')} |`)
+  if (rows.length === 0) return '当前未启用 USART/SPI/I2C/ADC 实例。'
   return ['| 实例 | 信号 | 引脚 | remap | 关键参数 |', '|---|---|---|---|---|', ...rows].join('\n')
 }
 

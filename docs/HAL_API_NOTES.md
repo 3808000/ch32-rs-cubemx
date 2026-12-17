@@ -968,3 +968,174 @@ APB1 定时器时钟为 48 MHz。PWM 配置为 1 kHz、正占空比 25%，MCO �
   PA8 在 100 ns/div 下的频率读数为 8.0118 MHz（较名义值高约 0.15%）。
   验收照片分别为 `IMG_20261207_103257.jpg` 与 `IMG_20261207_103231.jpg`。
   板上保留 M21 验收固件。
+
+## 24. CH32V203 TIM2 周期更新中断（M21.3）
+
+依据锁定的 ch32-hal `a0863ebcc1082f64e508b73d3b944f119b0db77b`，
+核对 `src/timer/low_level.rs` 的 `period_registers`、`Timer::set_frequency`、
+`clear_update_interrupt` 和 `enable_update_interrupt`。ISR 的 UIF 处理方式参考
+`examples/ch32v467/src/bin/hal_timer.rs`，实际构建目标为 CH32V203C8T6。
+
+- 边沿对齐向上计数时，`ticks = floor(timer_hz / requested_hz)`。16 位更新模式
+  可计满 65536 个时钟，PWM 为 100% 占空比预留比较值，最多 65535 个。
+  `PSC = floor((ticks - 1) / max_ticks)`，`ARR = floor(ticks / (PSC + 1)) - 1`。
+- 生成的 `timer.rs` 创建一个 `low_level::Timer`，设频、清 UIF、清软件计数、
+  清向量挂起位，打开 UIE 后启动计数器。聚合初始化完成后，`irq.rs` 先设优先级再开向量。
+- `bind_interrupts!` 绑定 TIM2。处理函数检查 `intfr().read().uif()`，写入
+  `Intfr(0xfffe)` 仅清 UIF，使用单写者 `AtomicU32` 计数。应用通过
+  `g.tim2.update_count()` 读数，通过 `g.tim2.timer()` 访问底层 HAL。
+  长时间屏蔽中断或处理过慢时，计数可能低于硬件溢出次数。
+
+运行 `npm run verify:build -- --chip CH32V203C8T6 --timer-update` 构建阻塞档混合工程。
+软件验证以 144 MHz 计数时钟、1 kHz 更新频率、P4 为例，PSC 为 2，ARR 为 47999。
+用 `riscv-none-elf-objdump` 与 `riscv-none-elf-nm` 核对 release ELF 的
+`.vector_table` 偏移 `44 × 4 = 0xb0`，该项指向 TIM2 入口并跳转至
+`__qingke_rt_TIM2`。
+
+### CH32V203C8T6 实板验收（2026-12-17）
+
+WCH-Link CH549 v2.12，芯片 ID `0x20310500`。先双读完整 64 KiB 程序 Flash，
+确认两份备份一致，前 3968 字节匹配上次 M21 PWM / MCO 镜像。两档均用
+`generateProject`、内嵌 HAL 和 `cargo build --release --offline`，不启用 Embassy、
+不分配引脚。下表为直接导出的工程，主循环保持默认，采样读数来自 ELF 中的
+`TIM2_UPDATES`。主机用单调时钟计算相邻两次 WCH-Link 读取中点的时间差。
+
+| 目标频率 | SYSCLK / APB1 分频 / TIM2 时钟 | PSC / ARR | IRQ 44 优先级 | 计数增量 / 时间 | 平均计数率 |
+|---|---|---|---|---|---|
+| 100 Hz | 96 MHz / ÷4 / 48 MHz | 7 / 59999 | P8（0x80） | 1611 / 16.090 s | 100.12 Hz |
+| 1 kHz | 144 MHz / ÷1 / 144 MHz | 2 / 47999 | P4（0x40） | 30126 / 30.093 s | 1001.11 Hz |
+
+两档固件分别为 2612 和 2600 字节，均读回逐字节比对。实测 TIM2 的 CEN、UIE 均为 1，
+通道输出关闭，PA0 保持浮空输入。PFIC 的 IRQ 44 已启用，优先级随配置改变。
+Flash 的向量表偏移 `0xb0` 为 `0x180`，与对应 ELF 的 TIM2 入口一致。
+
+**复位复测注意事项**
+
+- 本机 `wlink 0.1.3` 的 `reset run` 只恢复执行。复测用 `wlink reset quit` 发出软复位。
+- 首轮软复位后 30.045 s 仅增加 14038 次。分段复跑观察到 20740 → 1920 → 1517 的回退，
+  `RCC_RSTSCKR` 从 `0x08000000` 变为 `0x0c000000`，新增 PINRSTF。该轮有复位干扰，
+  不能据此计算连续中断频率。单次复位标志不能定位复位来源。
+- 额外的诊断工程只调整用户区 `main.rs`，保留同一份生成代码。入口记录并清除复位标志，
+  用无中断的 SysTick 按 HCLK/8 累计 18000000 个时钟为一秒，每秒通过
+  `g.tim2.update_count()` 检查增量。调试器读内存会暂停 CPU，应在观测窗口结束后再读。
+
+软复位后不接入调试读数，板端记录 65 个完整秒窗，每窗均为 1000 次，共 65000 次。
+启动时复位标志为 `0x10000000`（软件复位），窗口结束时为 0。SysTick 与 TIM2 共用
+时钟源，此项校验计数关系。上表的主机读数用于核对实际速率，包含 HSI 偏差和探针采样误差。
+
+**结果**　TIM2 零 AF 周期更新中断通过实板功能验收。最后重新烧录未改动用户区的 1 kHz 工程。
+软复位后，主机两次读取间隔 65.045499 s，计数从 1045 增至 66166，约 1001.16 Hz
+（+0.116%），符合本轮采用的 ±2% 功能检查范围。复测后 `RCC_RSTSCKR = 0x10000000`，
+仅保留软件复位标志。读回的 2600 字节与最终镜像完全一致，板上保留该镜像，
+SHA-256 为 `9430d78c8a1fe296fd178a7e8d101ac74d27e2b109296ec505c1f791c903ddb8`。
+本次覆盖空闲主循环和板内计数检查，未测高负载下的中断延迟或抖动。
+
+## 25. CH32V203 TIM2 正交编码器（M21.3）
+
+CH32V203C8T6 首批启用 TIM2 remap 0。PA0 接 A 相，PA1 接 B 相。两路输入偏置
+可选 `None`（默认）、`Up`、`Down`。数字滤波值为两路共用的 ICxF 寄存器编码
+（0–15，默认 0 关闭），其含义取决于采样时钟和连续采样次数，不能直接当作延时。
+
+**实现依据**
+
+- 沿用 §24 的 ch32-hal 版本。见 `src/timer/mod.rs` 的通道引脚约束、
+  `src/timer/low_level.rs` 的 `Timer::new`、输入配置与计数器操作，以及
+  ch32-metapac `c4dc526` 的 `timer_v3`、`afio_v3`。编码模式参照 WCH CH32V20x
+  的 `TIM_EncoderInterfaceConfig` 和 `TIM_EncoderMode_TI12` 定义。
+- `encoder.rs` 用相同的定时器类型和 remap 常量约束 `Channel1Pin` 与 `Channel2Pin`，
+  返回的驱动持有两路 `gpio::Input` 和定时器。HAL 的底层 remap 设置接口为私有，
+  因此使用 PAC 的 `AFIO.pcfr1().modify` 只修改 TIM2 的映射位。
+- 复位并开启定时器时钟后写入 `PSC=0`、`ARR=0xffff`，暂时设置 URS 为
+  `COUNTERONLY`，触发 UG 装载后恢复 URS。CH1/CH2 直连 TI1/TI2，捕获预分频为 0，
+  用 `InputCaptureMode::Rising` 清除极性反转位。计数方式由 `SMCFGR.SMS=3` 选择，
+  两相的上升沿和下降沿均参与计数。清 UIF 后启动，不开启 UIE。
+- `count()` 读 CNT，`is_downcounting()` 读 DIR（递减时为真），`reset()` 将 CNT 写零。
+  计数按 `u16` 回绕。相邻采样间实际位移绝对值小于 32768 个计数时，可用
+  `current.wrapping_sub(previous) as i16` 求有符号增量。静止时不能仅凭 DIR 判断运动。
+
+**验证范围**
+
+`npm run verify:build -- --chip CH32V203C8T6 --timer-encoder` 在混合工程中使用上拉和
+滤波编码 3。该选项与 `--timer-update` 互斥。另以 96 MHz HSI 预设导出仅启用编码器的
+工程，在用户区实际调用上述三个方法，离线 release 编译通过，并核对了反汇编中的
+PSC、ARR、SMS、CNT 和 DIR 操作。
+
+### CH32V203C8T6 实板正交回环验收（2026-12-17）
+
+**通过**。在上述配置中加入两个初始低电平的推挽 GPIO，PB0 接 PA0（A 相），
+PB1 接 PA1（B 相）。生成的 `encoder.rs` 与仅启用编码器的导出版本逐字节一致。
+用户区轮流翻转 PB0 和 PB1，每个边沿稳定后读 GPIOA 输入、`count()` 和
+`is_downcounting()`。每组从 00 清零起步，共 16,385 个周期，结束后再调用
+`reset()` 并检查读数为 0。以下相位顺序用 AB 表示。
+
+| 相位序列 | 首周期 CNT | DIR | 跨界采样 | 清零前 CNT |
+|---|---|---|---|---|
+| 00 → 01 → 11 → 10 → 00 | 65535、65534、65533、65532 | 1，递减 | 1 → 0 → 65535 | 65532 |
+| 00 → 10 → 11 → 01 → 00 | 1、2、3、4 | 0，递增 | 65535 → 0 → 1 | 4 |
+
+首轮及 3 次独立软件复位复测，每轮双向各 65,540 个边沿，累计 524,320 个边沿。
+板端逐沿检查输入相位、计数增量和方向，三类错误均为 0。三次复测均通过 WCH-Link
+先后读到运行标志 `0x213e0001` 和完成标志 `0x213e0002`，最终结果一致。
+另一次尝试只读到完成标志，未计入复测。寄存器读回确认 TIM2 已启动，
+`SMS=3`、`CHCTLR1=0x3131`、`PSC=0`、`ARR=65535`，UIE 和 PFIC IRQ 44 均关闭。
+
+回环镜像 3292 字节，烧录后及复测结束后读回均与原文件一致，
+SHA-256 为 `ab0220c103316228faaa506cfc7d5c7b12b636467f4a0a680353a4721b13223d`。
+本项验证上拉、滤波编码 3 的数字回环功能，未测机械触点抖动、抗干扰能力或极限输入频率。
+
+## 26. CH32V203 TIM1 互补 PWM 和死区（M21.3）
+
+**器件与接口**　CH32V203C8T6 的 16 位 TIM1 为 ADTM，使用 `APB2_TIMER`。
+核对 `ch32-data/data/peripherals/V1x_V2x_ADV_TIM1.yaml`、锁定的 ch32-hal
+`a0863ebcc1082f64e508b73d3b944f119b0db77b` 下的 `src/timer/complementary_pwm.rs`、
+`simple_pwm.rs`、`low_level.rs`，以及该芯片生成的 `_generated.rs`。
+`RccPeripheral::frequency()` 取 `pclk2_tim`，两个映射档均有 CH1–3 及对应 N 引脚。
+CH4 没有互补引脚。周期更新另用 TIM1_UP，互补模式自身不绑定中断。
+
+**死区**　模型按定时器输入时钟计算，PSC 只影响计数器。CKD 分频为 1、2、4。
+设 DTG 编码为 d，按下表求 tDTS 的倍数，再乘 CKD 分频得到输入时钟周期数。
+
+| DTG | tDTS 倍数 |
+|---|---|
+| 0x00–0x7F | d |
+| 0x80–0xBF | 2 × (64 + (d & 63)) |
+| 0xC0–0xDF | 8 × (32 + (d & 31)) |
+| 0xE0–0xFF | 16 × (32 + (d & 31)) |
+
+`set_dead_time` 对不可精确表示的值向下量化，并在 4032 个时钟处饱和。
+生成器先选满足 `ticks × 10^9 ≥ deadTimeNs × timerHz` 的最小可表示值，
+同值优先小分频，超范围报错。0 ns 表示不插入死区。
+占空比是死区插入前的比较比例，`CCR = floor((ARR + 1) × dutyPercent / 100)`。
+若 `0 < dutyPercent < 100`，要求 `min(CCR, ARR + 1 - CCR) × (PSC + 1) > ticks`。
+0% 和 100% 为静态端点。以 96 MHz HSI 预设为例，TIM1 输入 48 MHz、20 kHz 输出时
+PSC=0、ARR=2399，50% 对应 CCR=1200。请求 500 ns 得 24 个时钟，505 ns 得 25 个时钟
+（约 520.833 ns）。
+
+**启动顺序**　同一 remap 的 `PwmPin` 和 `ComplementaryPwmPin` 按 CH1、CH1N、
+CH2、CH2N、CH3、CH3N、CH4 排列，未选槽传 `None`。构造时 HAL 启动计数器并开启
+主输出，通道尚未使能。先配置一次共享死区，写入各 CCR，再用相同频率调用
+`set_frequency` 触发 UG，将预装载的比较值生效，最后逐对调用 `enable`。
+该初始化不保证各对在同一瞬间开启。使用者若在运行时改变频率，需重新核算比较值和有效脉宽。
+
+**软件验证**　通过 `npm run verify:build -- --chip CH32V203C8T6 --timer-complementary --timer-remap 0`
+和 remap 1 的混合工程编译。另从正式生成入口枚举七种通道组合与两档映射，14 个独立工程
+均通过离线 release 构建。用锁定 HAL 的 `compute_dead_time_value` 在宿主比对请求
+0–4032 个输入时钟，验证 384 个不同的可表示值及其 CKD、DTG 编码。
+
+**实板验收（2026-12-17）**　CH32V203C8T6 的 TIM1 单对互补输出稳态功能通过。
+使用 remap 0 的正式导出工程，烧录后回读的 4300 字节与镜像一致。寄存器读回
+`PSC=0`、`ARR=2399`、`CCR1=1200`、`CCER=0x0005`、`CKD=0`、`BDTR=0x8018`。
+按标称 48 MHz 计算，24 个时钟对应 500 ns，单路高电平占比为 (1200 − 24) / 2400 = 49%。
+
+FNIRSI 2D15P 的 CH1（黄）接 PA8 / TIM1_CH1，CH2（蓝）接 PB13 / TIM1_CH1N。
+两路探头均为 ×10，采样率 250 MSa/s。
+
+| 观测项 | 时基与触发 | 观测结果 |
+|---|---|---|
+| 稳态全周期 | 50 µs/格，CH2 上升沿 | 两路交替输出，频率约 20.02 kHz，屏显正占空比 49.00% |
+| PA8 下降至 PB13 上升 | 200 ns/格，CH2 上升沿 | 双低间隔约 2.5 格，约 500 ns |
+| PB13 下降至 PA8 上升 | 200 ns/格，CH1 上升沿 | 双低间隔约 2.5 格，约 500 ns |
+
+两次放大波形均按各自电平幅度的 50% 交点估读，未使用时间光标。该结果支持双向死区
+与标称值相符，无法据此保证实际死区下限或频率精度。未验证首次使能瞬态、多对同步、
+其他映射、BKIN 或外部功率级。

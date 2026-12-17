@@ -179,3 +179,49 @@ npx eslint .           # 含分层边界规则，0 error
 - `model/irq.ts` 按去除首尾空格后的大写键匹配中断。重复配置以最后一项为准，包括关闭项。配置和面板保留器件表中的拼写。非法中断条目会阻止导入，避免丢失关闭项后重新启用中断。
 - `model/naming.ts` 保留展示标签，按 Rust 规则生成字段名，无法转换时回退到引脚名。关键字追加下划线，重名依次追加数字后缀。
 - `preflight` 和 `generateProject` 用相同的配置、器件数据和导出选项调用 `prepareGenerationPlan`。新增生成限制应放在共享诊断或插件校验中。勾选项控制产物，已启用实例仍须满足配置约束。BLE 完整设备名按 UTF-8 字节计算，广播装不下时移入扫描响应，最多 29 字节。
+
+## 定时器工作模式（M21.3 首批）
+
+CH32V203C8T6 的 TIM2 在同一实例下提供 PWM、周期更新中断和正交编码器三种互斥模式。未写入
+`peripherals.TIM2.params.opMode` 的工程沿用 PWM。要使用中断，在 TIM2 工作区选择
+**Update interrupt**，点击 **Activate**，设置频率，并在参数页或 NVIC 页启用
+**TIM2（IRQ 44）**、选择优先级。保持时钟配置导出，关闭占用 TIM2 的 Embassy 时基。
+在已激活的参数页也可直接切换模式，涉及释放或覆盖引脚时需确认。切换模式或停用外设会保留 NVIC 设置，若不再使用该向量，请在 NVIC 页关闭。
+
+- 器件表通过 `driver: "timer"`、`modes`、`updateIrq` 和计数时钟声明能力。
+  更新中断模式的 `pins: []` 表示不需要 AF，PA0 可留给 GPIO。其他模式遗留的 TIM2 通道会阻断导出。
+- `peripherals/timer.ts` 共用时钟、分频和运行时占用检查。更新中断的诊断与代码生成
+  共用 `resolveTimerUpdate`，只有校验通过才会创建驱动和中断绑定。
+- NVIC 管理向量与优先级，定时器插件管理 UIE、UIF 和处理函数。应用在
+  `generated::init(p)` 后调用 `g.tim2.update_count()` 读取已处理次数。计数按
+  `u32` 回绕，高频时多个更新事件可能合并。用户代码不能再定义同名 TIM2 ISR。
+  计数公式与软件验证见 [HAL API 笔记 §24](HAL_API_NOTES.md#24-ch32v203-tim2-周期更新中断m213)。
+- 选择 **Encoder**，激活后由同一 remap 档分配 PA0（CH1，A 相）和 PA1（CH2，B 相）。
+  两相共用输入偏置和数字滤波设置。切换回 PWM 时保留 PA0 和它的标签，释放 PA1。
+  切换到更新中断时释放两相。取消覆盖确认会保留原来的配置和引脚。
+- `resolveEncoder` 同时服务于预检和生成。编码器不使用 PWM 的频率和占空比，
+  不需要启用 NVIC，也不生成 TIM2 ISR。程序通过 `g.tim2.count()` 读取四倍频的
+  16 位循环计数，通过 `g.tim2.is_downcounting()` 读方向，通过 `g.tim2.reset()` 清零。
+  详见 [HAL API 笔记 §25](HAL_API_NOTES.md#25-ch32v203-tim2-正交编码器m213)。
+
+### TIM1 互补 PWM 和共享死区
+
+CH32V203C8T6 的 TIM1 提供普通 PWM（CH1）、周期更新中断（TIM1_UP，IRQ 41）
+和 **Complementary PWM**。选择互补模式并激活，默认使用 CH1 和 CH1N，
+目标频率 20 kHz，比较占空比 50%，死区下限 500 ns。可同时启用一至三对输出。
+
+| 输出对 | remap 0 主输出 / 互补输出 | remap 1 主输出 / 互补输出 |
+|---|---|---|
+| CH1 / CH1N | PA8 / PB13 | PA8 / PA7 |
+| CH2 / CH2N | PA9 / PB14 | PA9 / PB0 |
+| CH3 / CH3N | PA10 / PB15 | PA10 / PB1 |
+
+- 选中的通道对共用频率和死区，每对有独立的占空比。删去通道对时保留其参数，
+  释放两根引脚。切换映射或增减通道时，若涉及覆盖或释放多个引脚，会在同一对话框
+  列明变更。取消后保留原配置。PA8 与 RCC MCO 共享，PA9/PA10 也可能已分配给 USART1。
+- `selectedMode` 从器件声明和 `pairs` 派生生效参数和引脚。预检、运行读数和生成器
+  通过 `resolveComplementaryPwm` 共用定时器配置。输出文件为
+  `src/generated/complementary_pwm.rs`，应用通过 `g.tim1` 访问 HAL 的 `ComplementaryPwm`。
+- 死区按 APB2 定时器时钟量化，界面显示可实现的死区与分频编码。死区超过硬件范围，
+  或使非端点占空比的一侧脉冲消失时，预检会拦截导出。具体计算和验证范围见
+  [HAL API 笔记 §26](HAL_API_NOTES.md#26-ch32v203-tim1-互补-pwm-和死区m213)。

@@ -14,6 +14,7 @@
 
 - **封装图点引脚**：GPIO、复用功能（AF/remap）、模拟、EXTI、保留引脚统一在封装图上分配；九态过滤、图例、右键菜单、信号选择器、拖拽移脚、90° 旋转与 Bottom 镜像、分组与冲突检查。
 - **外设配置**：USART / SPI / I2C / ADC / EXTI 实例配置，含 remap 档位、Mode + Activate 流程与参数编辑；时钟树覆盖 AHB/APB、TIM、USB、ADC 等时钟域（USB 48M 域为仅显示）。
+- **CH32V203C8T6 定时器**支持 TIM1、TIM2 的 PWM 与周期更新中断。TIM2 可选正交编码器，TIM1 可配置一至三对互补输出和共享死区。见[模式、引脚及配置示例](docs/ARCHITECTURE.md#定时器工作模式m213-首批)和[单对互补输出实板记录](docs/HAL_API_NOTES.md#26-ch32v203-tim1-互补-pwm-和死区m213)。
 - **MX2 风格时钟树**：逐芯片按 RM/DS 时钟框图转录并手写布局（7 份转录，含版本/图号/页码/SHA-256）；输入源左列、主干水平，输出与外设**上下并联竖排**；PLL 求解器、预设匹配、锁定节点、冲突检查与 `Resolve issues` 自动修复；无驱动/未建模域以灰显**仅显示**补全（LSI/LSE/RTC/MCO/PLL2/3/USBHS/32K、CORE/SYSTICK 等），不进入配置与代码生成。
 - **CH582M BLE** 可在 Peripherals → Wireless/BLE 中启用外设角色。生成工程使用 `wchble` 和 Trouble Host，包含加密 GATT、RAM 绑定、RPA 修复和分步 P-256 ECDH。固件从板内温度 ADC 获取随机种子，健康检查失败时关闭 BLE。BLE 默认关闭。
 - **中断与 DMA 视图**：NVIC/PFIC 中断使能与优先级，生成 `generated/irq.rs`；DMA 通道配置用于 embassy 档。
@@ -110,6 +111,9 @@ BLE 随 `ch5xx-hal` 工程导出，包内嵌 `wchble`、`trouble-host`、`host-m
 rustup toolchain install stable nightly --component rust-src
 npm run verify:build              # 默认芯片集（CH582M 唯一 SDK ch5xx-hal）
 npm run verify:build -- --embassy # 异步（embassy + DMA）
+npm run verify:build -- --chip CH32V203C8T6 --timer-update
+npm run verify:build -- --chip CH32V203C8T6 --timer-encoder
+npm run verify:build -- --chip CH32V203C8T6 --timer-complementary --timer-remap 0
 npm run vendor:ble                 # 生成 public/vendor/{wchble,trouble-host}.zip（导出内嵌用）
 npm run verify:build -- --chip CH582M --ble --ble-name cube-ble-582 --ble-mac C2:11:22:33:44:55 --ble-service 0x1234 --ble-notify 0x1235 --ble-write 0x1236
 ```

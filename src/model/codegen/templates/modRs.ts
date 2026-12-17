@@ -8,7 +8,11 @@ pub mod <%- m %>;
 <% }) -%>
 
 <% if (irqs.length > 0) { -%>
+<% if (deferIrq) { -%>
+// 外设中断绑定（含定时器更新事件）
+<% } else { -%>
 // embassy 中断绑定（异步 USART/I2C 构造需要）
+<% } -%>
 hal::bind_interrupts! {
     struct Irqs {
 <% irqs.forEach(function(i){ -%>
@@ -32,10 +36,12 @@ pub fn init(p: hal::Peripherals) -> Generated {
 <% calls.forEach(function(c){ -%>
     <%- c %>;
 <% }) -%>
-    Generated {
+    <% if (deferIrq) { %>let generated = <% } %>Generated {
 <% inits.forEach(function(c){ -%>
         <%- c.field %>: <%- c.call %>,
 <% }) -%>
-    }
+    }<% if (deferIrq) { %>;
+    irq::init();
+    generated<% } %>
 }
 `

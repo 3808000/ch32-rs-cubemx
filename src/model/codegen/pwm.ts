@@ -1,4 +1,4 @@
-// pwm.rs 渲染（M21）：SimplePwm 单/多通道初始化（按描述 driver='pwm' 激活）。
+// pwm.rs 渲染（M21）：SimplePwm 单/多通道初始化（按定时器 PWM 模式激活）。
 // HAL 真值（ch32-hal a0863eb，docs/HAL_API_NOTES.md §23）：
 // - PwmPin::new_chN::<REMAP>(pin) 构造内部完成 AF 推挽（Speed::High）配置；
 // - SimplePwm::new(peri, ch1..ch4 Option, Hertz(freq), CountingMode::EdgeAlignedUp)
@@ -11,8 +11,8 @@ import type { PeripheralUsage } from '@/model/peripherals'
 import { enabledUsage } from '@/model/peripherals'
 import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import type { PeripheralDescriptor } from '@/model/peripherals/descriptor'
-import { PWM_DRIVER, fmtFreqHz, pwmDutyCompare, pwmRegisters, pwmTimerClockHz } from '@/model/peripherals/pwm'
-import { CH32_EMBASSY_TIME_DRIVER, resolveHalBackend } from '@/model/halBackend'
+import { fmtFreqHz, pwmDutyCompare, pwmRegisters, pwmTimerClockHz } from '@/model/peripherals/pwm'
+import { isTimerPwm, timerRuntimeConflict } from '@/model/peripherals/timer'
 import type { PeriModule } from './derive'
 import type { PeripheralCodegenPlugin } from './peripheralPlugins'
 import { contributePeripheralModule } from './peripheralPlugins'
@@ -55,12 +55,7 @@ function pwmInstanceOf(
   desc: PeripheralDescriptor,
   data: DeviceData,
 ): PwmInstanceModel | null {
-  // embassy 时基占用（time-driver-tim2）：与 pwmIssues 同一诊断口径，被占定时器不渲染
-  if (
-    (config.features?.embassy ?? false)
-    && desc.id === CH32_EMBASSY_TIME_DRIVER
-    && resolveHalBackend(config, data) === 'ch32-hal'
-  ) return null
+  if (timerRuntimeConflict(config, data, desc.id)) return null
   // 通道角色必须是 SimplePwm 支持的 ch1..ch4（其它角色诚实不渲染）
   const roles = desc.coreRoles
   if (roles.length === 0 || roles.some((r) => !CHANNEL_OF_ROLE[r])) return null
@@ -153,7 +148,7 @@ pub fn <%- u.initFn %>(<%- u.params %>) -> <%- u.typeName %> {
 export function renderPwm(config: ProjectConfig, usages: PeripheralUsage[], data: DeviceData, base = ''): PeriModule | null {
   const instances = enabledUsage(usages, 'onChip')
     .map((u) => ({ u, desc: findPeripheralDescriptor(data.peripherals, u.id) }))
-    .filter(({ desc }) => desc?.driver === PWM_DRIVER)
+    .filter(({ u, desc }) => isTimerPwm(desc, u.params))
     .map(({ u, desc }) => pwmInstanceOf(config, u, desc!, data))
     .filter((i): i is PwmInstanceModel => i !== null)
   if (instances.length === 0) return null

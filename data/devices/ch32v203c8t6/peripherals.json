@@ -198,16 +198,55 @@
       }
     },
     {
+      "id": "TIM1",
+      "driver": "timer",
+      "updateIrq": "TIM1_UP",
+      "modes": [
+        { "id": "pwm", "label": "PWM", "pins": ["ch1"], "params": ["frequencyHz", "dutyPercent"] },
+        { "id": "update", "label": "Update interrupt", "pins": [], "params": ["frequencyHz"] },
+        {
+          "id": "complementary",
+          "label": "Complementary PWM",
+          "pins": ["ch1", "ch1n", "ch2", "ch2n", "ch3", "ch3n"],
+          "params": ["frequencyHz", "pairs", "deadTimeNs", "dutyPercent", "duty2Percent", "duty3Percent"]
+        }
+      ],
+      "categoryKey": "timers",
+      "clockSource": "APB2_TIMER",
+      "timerBits": 16,
+      "coreRoles": ["ch1"],
+      "remaps": [
+        { "remap": 0, "roles": { "ch1": "PA8", "ch1n": "PB13", "ch2": "PA9", "ch2n": "PB14", "ch3": "PA10", "ch3n": "PB15" } },
+        { "remap": 1, "roles": { "ch1": "PA8", "ch1n": "PA7", "ch2": "PA9", "ch2n": "PB0", "ch3": "PA10", "ch3n": "PB1" } }
+      ],
+      "params": {
+        "frequencyHz": { "kind": "number", "integer": true, "label": "频率 (Hz)", "default": 20000, "min": 1 },
+        "pairs": { "kind": "select", "label": "互补通道对", "options": ["CH1", "CH2", "CH3", "CH1+CH2", "CH1+CH3", "CH2+CH3", "CH1+CH2+CH3"], "default": "CH1" },
+        "deadTimeNs": { "kind": "number", "integer": true, "label": "死区 (ns)", "default": 500, "min": 0 },
+        "dutyPercent": { "kind": "number", "label": "占空比 CH1 (%)", "default": 50, "min": 0, "max": 100 },
+        "duty2Percent": { "kind": "number", "label": "占空比 CH2 (%)", "default": 50, "min": 0, "max": 100 },
+        "duty3Percent": { "kind": "number", "label": "占空比 CH3 (%)", "default": 50, "min": 0, "max": 100 }
+      }
+    },
+    {
       "id": "TIM2",
-      "driver": "pwm",
+      "driver": "timer",
+      "updateIrq": "TIM2",
+      "modes": [
+        { "id": "pwm", "label": "PWM", "pins": ["ch1"], "params": ["frequencyHz", "dutyPercent"] },
+        { "id": "update", "label": "Update interrupt", "pins": [], "params": ["frequencyHz"] },
+        { "id": "encoder", "label": "Encoder", "pins": ["ch1", "ch2"], "params": ["encoderPull", "encoderFilter"] }
+      ],
       "categoryKey": "timers",
       "clockSource": "APB1_TIMER",
       "timerBits": 16,
       "coreRoles": ["ch1"],
-      "remaps": [{ "remap": 0, "roles": { "ch1": "PA0" } }],
+      "remaps": [{ "remap": 0, "roles": { "ch1": "PA0", "ch2": "PA1" } }],
       "params": {
-        "frequencyHz": { "kind": "number", "integer": true, "label": "PWM 频率 (Hz)", "default": 1000, "min": 1 },
-        "dutyPercent": { "kind": "number", "label": "占空比 (%)", "default": 25, "min": 0, "max": 100 }
+        "frequencyHz": { "kind": "number", "integer": true, "label": "频率 (Hz)", "default": 1000, "min": 1 },
+        "dutyPercent": { "kind": "number", "label": "占空比 (%)", "default": 25, "min": 0, "max": 100 },
+        "encoderPull": { "kind": "select", "label": "输入偏置", "options": ["None", "Up", "Down"], "default": "None" },
+        "encoderFilter": { "kind": "number", "integer": true, "label": "输入滤波 (0–15)", "default": 0, "min": 0, "max": 15 }
       }
     },
     {

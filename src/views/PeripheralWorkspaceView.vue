@@ -44,12 +44,13 @@ const pendingModeId = computed<string | null>({
   get: () => currentMode.value?.id ?? null,
   set: (id) => {
     if (!id || !instance.value) return
-    if (!modes.value.some((m) => m.id === id)) return
+    const nextMode = modes.value.find(m => m.id === id)
+    if (!nextMode) return
     const u = usage.value
     store.setPeripheral(props.id, {
       enabled: u?.enabled ?? false,
       params: { ...(u?.params ?? {}), [MODE_PARAM_KEY]: id },
-      remap: instance.value.pinModel === 'af' ? (u?.remap ?? undefined) : undefined,
+      remap: nextMode.pins?.length !== 0 && instance.value.pinModel === 'af' ? (u?.remap ?? undefined) : undefined,
     })
   },
 })
@@ -71,8 +72,8 @@ const releasing = ref(false)
 const showDeactivate = ref(false)
 
 const pinCount = computed(() => usage.value?.pins.length ?? 0)
-/** 无引脚的片内实例直接停用。 */
-const noPins = computed(() => instance.value?.pinModel === 'none')
+/** 无引脚实例/模式（如 IWDG、Update interrupt）直接停用，不弹释放引脚确认。 */
+const noPins = computed(() => instance.value?.pinModel === 'none' || pinCount.value === 0)
 
 async function activateNow() {
   if (!canActivate.value || activating.value) return
@@ -169,7 +170,7 @@ async function confirmDeactivate() {
               <div v-else class="ws-mode-single">
                 <strong>{{ modes[0].label }}</strong>
               </div>
-              <p v-if="modes.length > 1" class="ws-mode-hint">
+              <p v-if="modes.some(m => !isCodegenSupported(m))" class="ws-mode-hint">
                 HAL 已支持但代码生成器尚未实现的 mode 标记为「待支持」，激活后暂无法导出对应代码。
               </p>
             </template>

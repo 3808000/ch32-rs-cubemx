@@ -11,8 +11,7 @@ import type {
   ProjectConfig,
 } from '@/model/types'
 import { computeClock, mergeClockConfig } from '@/model/clock'
-import { derivePeripheralUsage, type PeripheralUsage } from '@/model/peripherals'
-import { sha256Hex } from './readme'
+import { peripheralReportRows, sha256Hex } from './readme'
 import { HAL_GIT, HAL_REV } from './halRev'
 import { classifyFileGroup } from './fileGroup'
 import { HTML_REPORT_SHELL } from './templates/htmlReport'
@@ -75,13 +74,6 @@ const SIDE_LABELS: Record<string, string> = {
   right: '右',
   top: '上',
   bottom: '下',
-}
-
-/** 外设关键参数：键排序保证确定性（与 readme.ts 同一展示思路）。 */
-function peripheralParams(u: PeripheralUsage): string {
-  const keys = Object.keys(u.params).sort()
-  if (keys.length === 0) return '—'
-  return keys.map((k) => `${k}=${u.params[k]}`).join(', ')
 }
 
 /** HAL rev 的 GitHub commit 链接（HAL_GIT 去掉 .git 后缀即仓库主页）。 */
@@ -168,15 +160,8 @@ function buildClockTable(config: ProjectConfig, data: DeviceData): string {
 
 /** 外设表：仅已启用实例（与 README 同一份 derivePeripheralUsage 推导）。 */
 function buildPeripheralTable(config: ProjectConfig, data: DeviceData): string {
-  const usages = derivePeripheralUsage(config, data).filter((u) => u.enabled)
-  if (usages.length === 0) return '<p class="empty">当前未启用 USART/SPI/I2C/ADC 实例。</p>'
-  const rows = usages.map((u) => [
-    u.id,
-    u.pins.length > 0 ? u.pins.map((p) => p.role.toUpperCase()).join(' / ') : '—',
-    u.pins.length > 0 ? u.pins.map((p) => p.pin).join(' / ') : '—',
-    u.remap,
-    peripheralParams(u),
-  ])
+  const rows = peripheralReportRows(config, data)
+  if (rows.length === 0) return '<p class="empty">当前未启用 USART/SPI/I2C/ADC 实例。</p>'
   return htmlTable(['实例', '信号', '引脚', 'remap', '关键参数'], rows)
 }
 

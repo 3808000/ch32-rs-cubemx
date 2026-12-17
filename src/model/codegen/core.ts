@@ -58,11 +58,13 @@ export function renderCoreGenerated(
   irqs.push(...peri.irqs)
 
   // NVIC/PFIC：有启用中断时才生成 irq.rs，并在 mod.rs 的 init 中调用
+  // 更新事件必须先完成初始化并清除标志，再启用对应的 PFIC 向量。
+  const deferIrq = peri.modules.includes('timer')
   const irqFile = renderIrq(config, data, base)
   if (irqFile) {
     files.push(irqFile)
     modules.push('irq')
-    initCalls.push('irq::init()')
+    if (!deferIrq) initCalls.push('irq::init()')
   }
 
   // mod.rs 聚合
@@ -89,6 +91,7 @@ export function renderCoreGenerated(
       fields: modFields,
       inits: modInits,
       calls: initCalls,
+      deferIrq,
     }),
   })
   return files

@@ -64,7 +64,8 @@ const emit = defineEmits<{
   width: 200px;
 }
 .pc-remap-select {
-  width: 300px;
+  width: min(100%, 520px);
+  min-width: 0;
 }
 .pc-remap-select :deep(.el-select__wrapper) {
   min-height: 28px;

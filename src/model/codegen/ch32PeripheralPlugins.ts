@@ -11,6 +11,9 @@ import { renderSpi } from './spi'
 import { renderI2c } from './i2c'
 import { renderAdc } from './adc'
 import { renderIwdg } from './iwdg'
+import { TIMER_UPDATE_PLUGIN } from './timer'
+import { ENCODER_PLUGIN } from './encoder'
+import { COMPLEMENTARY_PWM_PLUGIN } from './complementaryPwm'
 import { PWM_PLUGIN } from './pwm'
 import { MCO_PLUGIN } from './mco'
 
@@ -19,9 +22,9 @@ const onChipPlugins = {
     enabled: () => true,
     render: (ctx) => contributePeripheralModule(renderIwdg(ctx.usages, ctx.data, ctx.base)),
   },
-  pwm: PWM_PLUGIN,
+  timer: [PWM_PLUGIN, COMPLEMENTARY_PWM_PLUGIN, TIMER_UPDATE_PLUGIN, ENCODER_PLUGIN],
   mco: MCO_PLUGIN,
-} satisfies Record<OnChipDriver, PeripheralCodegenPlugin>
+} satisfies Record<OnChipDriver, PeripheralCodegenPlugin | PeripheralCodegenPlugin[]>
 
 export const CH32_PERIPHERAL_PLUGINS: readonly PeripheralCodegenPlugin[] = [
   {
@@ -43,5 +46,5 @@ export const CH32_PERIPHERAL_PLUGINS: readonly PeripheralCodegenPlugin[] = [
     enabled: (ctx) => ctx.selection.adc,
     render: (ctx) => contributePeripheralModule(renderAdc(ctx.config, ctx.usages, ctx.data, ctx.base)),
   },
-  ...Object.values(onChipPlugins),
+  ...Object.values(onChipPlugins).flat(),
 ]

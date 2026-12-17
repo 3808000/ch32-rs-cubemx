@@ -364,6 +364,7 @@ export function buildClockModel(
   if (pllSpec) groupLabels['g-pll'] = `PLL Max ${pllSpec.outMaxMhz} MHz`
   const timMode = spec.timerClock ?? 'apb_x2'
   const timerLabels = spec.timerLabels ?? ['APB1 定时器', 'APB2 定时器']
+  // TIM1 / TIM2 是两行总线输出的历史布局 ID，显示的定时器实例由 timerLabels 指定。
   const timerOutputs = [
     { id: 'TIM1', bus: 'APB1', pclk: freqs.pclk1Mhz, outMhz: freqs.pclk1TimMhz, divider: cfg.apb1, busMax: spec.apb1.maxMhz },
     { id: 'TIM2', bus: 'APB2', pclk: freqs.pclk2Mhz, outMhz: freqs.pclk2TimMhz, divider: cfg.apb2, busMax: spec.apb2.maxMhz },

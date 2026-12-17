@@ -53,6 +53,8 @@ export type ConflictCode =
   | 'PERIPHERAL_PARAM_INVALID'
   | 'PERIPHERAL_DRIVER_UNSUPPORTED'
   | 'TIMER_RUNTIME_CONFLICT'
+  | 'TIMER_IRQ_REQUIRED'
+  | 'TIMER_MODE_CONFLICT'
   // M21：RCC MCO 时钟输出（源在当前时钟配置下不可用 / 超出引脚名义上限）。
   // 不用 PERIPHERAL_CLOCK_INVALID：preflight 认为该码已由 validateClock 覆盖而跳过，
   // MCO 的源可用性是外设配置与时钟配置的交叉约束，必须进 Problems/Preflight。

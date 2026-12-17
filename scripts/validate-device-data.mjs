@@ -39,6 +39,8 @@ const clockLib = await server.ssrLoadModule('/src/model/clock/index.ts')
 const { isOnChipDriver, ON_CHIP_DRIVERS } = await server.ssrLoadModule('/src/model/peripherals/onChipDrivers.ts')
 // M16：树模型/布局（diagram 覆盖与走线校验）
 const treeLib = await server.ssrLoadModule('/src/model/clock/tree/index.ts')
+// M21.3：driver=timer 片内实例校验（update 模式 / updateIrq / 参数与时钟域）
+const { validateTimerOnChip } = await server.ssrLoadModule('/scripts/timer-device-validation.ts')
 
 function validateDevice(dir) {
   const id = path.basename(dir)
@@ -260,6 +262,7 @@ function validateDevice(dir) {
           err('peripherals.json', `${ctx}: 声明 remaps 必须同时声明 coreRoles（激活时自动分配的核心角色）`)
         }
         for (const [k, spec] of Object.entries(oc.params ?? {})) validateParam(`${ctx}.${k}`, spec)
+        for (const msg of validateTimerOnChip(oc, { interrupts })) err('peripherals.json', `${ctx}: ${msg}`)
       }
       ok(`片内外设 ${peripherals.onChip.length} 个（driver/clockSource/remaps/coreRoles/参数通过）`)
     }

@@ -11,6 +11,7 @@ import { DEFAULT_BLE_CONFIG, DEFAULT_SELECTION } from '@/model/types'
 import type { PinAssignment, ProjectConfig } from '@/model/types'
 import { HAL_REV } from '@/model/codegen/halRev'
 import { listPeripheralDescriptors, planActivationPins } from '@/model/peripherals/descriptor'
+import { selectedMode } from '@/model/peripherals/modes'
 import { clockMatrix } from './clock-matrix'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -80,15 +81,39 @@ const bleConsole = ble ? data.peripherals.ble?.console : undefined
 const ioPins = data.chip.pins.filter((p) => p.type === 'IO' && !p.special && p.name !== bleConsole?.pin) // 排除 NRST/SWD/OSC 等特殊脚
 const used = new Set<string>()
 const pins: PinAssignment[] = []
+const timerUpdate = process.argv.includes('--timer-update')
+const timerEncoder = process.argv.includes('--timer-encoder')
+const complementary = process.argv.includes('--timer-complementary')
+const timerRemap = Number(argOf('--timer-remap', '0'))
+if ([timerUpdate, timerEncoder, complementary].filter(Boolean).length > 1) throw new Error('定时器验证模式只能选一种')
+if (process.argv.includes('--timer-remap') && (!complementary || !Number.isInteger(timerRemap))) {
+  throw new Error('--timer-remap 需要指定 --timer-complementary 和整数映射编号')
+}
+const interrupts: NonNullable<ProjectConfig['interrupts']> = []
 const periState: NonNullable<ProjectConfig['peripherals']> = {}
 
 // 先分配可生成的片内 AF。阻塞档覆盖 PWM，保留异步档的 Embassy 系统时基。
 if (!embassy && !ble && !isCh5xx) {
   for (const desc of listPeripheralDescriptors(data.peripherals)) {
+    if (timerUpdate && desc.driver === 'timer' && desc.updateIrq && desc.modes.some(m => m.id === 'update')) {
+      periState[desc.id] = { enabled: true, params: { opMode: 'update', frequencyHz: 1000 } }
+      interrupts.push({ irq: desc.updateIrq, enabled: true, priority: 4 })
+      continue
+    }
     if (desc.kind !== 'onChip' || desc.pinModel !== 'af') continue
-    const [route] = desc.remaps
-    if (!route) continue
-    const assignments = planActivationPins(desc.kind, desc.id, route.roles, desc.coreRoles)
+    const advanced = desc.modes.some(m => m.id === 'complementary')
+    // 默认保留 MCO 覆盖，互补样例改用共享其引脚的高级定时器。
+    if ((advanced && !complementary) || (complementary && desc.driver === 'mco')) continue
+    const route = advanced ? desc.remaps.find(r => r.remap === timerRemap) : desc.remaps[0]
+    if (!route) throw new Error(`${desc.id} 无匹配的 remap 档`)
+    const params: Record<string, string | number> = {}
+    if (advanced) {
+      Object.assign(params, { opMode: 'complementary', pairs: 'CH1+CH2+CH3', deadTimeNs: 505, duty2Percent: 30, duty3Percent: 70 })
+    } else if (timerEncoder && desc.modes.some(m => m.id === 'encoder')) {
+      Object.assign(params, { opMode: 'encoder', encoderPull: 'Up', encoderFilter: 3 })
+    }
+    const roles = selectedMode(desc.modes, params)?.pins ?? desc.coreRoles
+    const assignments = planActivationPins(desc.kind, desc.id, route.roles, roles)
     if (assignments.some(({ pin }) => used.has(pin))) {
       throw new Error(`验证配置的 ${desc.id} 引脚已被其他片内外设使用`)
     }
@@ -96,8 +121,18 @@ if (!embassy && !ble && !isCh5xx) {
       used.add(pin)
       pins.push({ pin, mode: 'AF', function: signal, remap: route.remap, params: {} })
     }
-    periState[desc.id] = { enabled: true, remap: route.remap, params: {} }
+    periState[desc.id] = {
+      enabled: true, remap: route.remap,
+      params,
+    }
   }
+}
+
+if (timerEncoder && !Object.values(periState).some(p => p.params.opMode === 'encoder')) {
+  throw new Error('--timer-encoder 需要带双相输入的定时器，请指定支持该模式的芯片并使用阻塞档')
+}
+if (timerUpdate && !interrupts.length) {
+  throw new Error('--timer-update 需要带更新中断的定时器，请指定支持该模式的芯片并使用阻塞档')
 }
 
 // LED 输出：第一个可用的非特殊 IO 引脚
@@ -207,6 +242,7 @@ const config: ProjectConfig = {
   naming: { prefix: '' },
   clock,
   peripherals: periState,
+  ...(timerUpdate ? { interrupts } : {}),
   features: { embassy: embassy || ble, debugPrint: true, ...(ble ? { ble: true } : {}) },
   hal: { rev: HAL_REV },
   // --ble：features.ble=true + 可覆盖的设备名/地址/UUID（默认值用于快速回归）
@@ -229,6 +265,15 @@ const config: ProjectConfig = {
 // 与正式导出同一份缺省选择（vendorHal=true）：vendor 派发由选择 + 后端推导，不嗅探 Cargo.toml 文本。
 const selection = { ...DEFAULT_SELECTION }
 const result = generateProject(config, data, selection)
+if (complementary && !result.errors.length && !result.files.some(f => f.path.endsWith('/generated/complementary_pwm.rs'))) {
+  throw new Error('互补 PWM 验证工程缺少 complementary_pwm.rs，请指定支持该模式的芯片和阻塞档')
+}
+if (timerEncoder && !result.errors.length && !result.files.some(f => f.path.endsWith('/generated/encoder.rs'))) {
+  throw new Error('编码器验证工程缺少 encoder.rs')
+}
+if (timerUpdate && !result.errors.length && !result.files.some(f => f.path.endsWith('/generated/timer.rs'))) {
+  throw new Error('更新中断验证工程缺少 timer.rs')
+}
 if (result.errors.length > 0) {
   console.error('生成期错误：')
   for (const e of result.errors) console.error(`  [${e.code}] ${e.message}`)

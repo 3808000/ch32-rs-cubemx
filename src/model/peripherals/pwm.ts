@@ -11,21 +11,12 @@
 //   rcc/shared.rs apb_timer_clk），与时钟模型 computeClock().pclk1TimMhz 同源。
 // - ch32-hal embassy 时基固定 time-driver-tim2（codegen/cargo.ts feats；
 //   HAL embassy/time_driver_tim.rs），TIM2 被占用时配置期拒绝 PWM。
-import type { ClockFrequencies, Conflict, DeviceData, ProjectConfig } from '@/model/types'
-import { computeClock, mergeClockConfig } from '@/model/clock'
-import { CH32_EMBASSY_TIME_DRIVER, resolveHalBackend } from '@/model/halBackend'
+import type { Conflict, DeviceData, ProjectConfig } from '@/model/types'
+import { fmtFreqHz, isTimerPwm, timerClockHz as pwmTimerClockHz, timerPeriod, timerRuntimeConflict } from './timer'
+export { fmtFreqHz, pwmTimerClockHz }
 import { derivePeripheralUsage } from './index'
 import { findPeripheralDescriptor, listPeripheralDescriptors, peripheralParamConflicts } from './descriptor'
 import type { PeripheralDescriptor } from './descriptor'
-
-/** PWM 驱动标识（peripherals.json onChip.driver）。 */
-export const PWM_DRIVER = 'pwm'
-
-/** 派生定时器域引用 → 时钟模型频率字段（数据驱动，无芯片名分支）。 */
-const TIMER_DOMAIN_MHZ: Record<string, (f: ClockFrequencies) => number> = {
-  APB1_TIMER: (f) => f.pclk1TimMhz,
-  APB2_TIMER: (f) => f.pclk2TimMhz,
-}
 
 /** SimplePwm 打点结果（边沿对齐向上计数，PwmMode1）。 */
 export interface PwmRegisters {
@@ -45,17 +36,8 @@ export interface PwmRegisters {
  * bits 缺省 16（V203 TIM2=GPTM）；32-bit 打点按 GPTM32 同公式（max_ticks=2^32-1）。
  */
 export function pwmRegisters(clockHz: number, frequencyHz: number, bits: 16 | 32 = 16): PwmRegisters | null {
-  if (!Number.isFinite(clockHz) || clockHz <= 0) return null
-  if (!Number.isInteger(frequencyHz) || frequencyHz <= 0) return null
-  const ticks = Math.floor(clockHz / frequencyHz)
-  if (ticks < 1) return null
-  const maxTicks = 2 ** bits - 1
-  const prescaler = Math.floor((ticks - 1) / maxTicks)
-  if (prescaler > 0xffff) return null
-  const period = Math.floor(ticks / (prescaler + 1))
-  const reload = period - 1
-  if (reload < 0 || reload > 0xffffffff) return null
-  return { prescaler, reload, maxDuty: reload + 1, actualHz: clockHz / ((prescaler + 1) * (reload + 1)) }
+  const regs = timerPeriod(clockHz, frequencyHz, bits, 'pwm')
+  return regs && { ...regs, maxDuty: regs.reload + 1 }
 }
 
 /** 占空比比较值：floor(dutyPercent × maxDuty / 100)，0% → 0、100% → maxDuty（HAL set_duty 上界）。 */
@@ -63,29 +45,8 @@ export function pwmDutyCompare(dutyPercent: number, maxDuty: number): number {
   return Math.floor((dutyPercent * maxDuty) / 100)
 }
 
-/**
- * PWM 计数时钟（Hz）：按实例 clockSource 引用的定时器域取时钟模型频率。
- * 域未知 / 时钟无效（SYSCLK=0 等，由时钟规则报错）返回 null。
- */
-export function pwmTimerClockHz(config: ProjectConfig, data: DeviceData, clockSource?: string): number | null {
-  const pick = clockSource ? TIMER_DOMAIN_MHZ[clockSource] : undefined
-  if (!pick) return null
-  const freqs = computeClock(data.clock, mergeClockConfig(data.clock, config.clock))
-  const mhz = pick(freqs)
-  if (!Number.isFinite(mhz) || mhz <= 0) return null
-  return Math.round(mhz * 1e6)
-}
-
-/** Hz → 人读频率（读数/诊断共用；确定性格式化，不含随机/时间戳）。 */
-export function fmtFreqHz(hz: number): string {
-  if (!Number.isFinite(hz)) return '—'
-  if (hz >= 1e6) return `${parseFloat((hz / 1e6).toFixed(3))} MHz`
-  if (hz >= 1e3) return `${parseFloat((hz / 1e3).toFixed(3))} kHz`
-  return `${parseFloat(hz.toFixed(2))} Hz`
-}
-
 function isPwmDescriptor(desc: PeripheralDescriptor | null): desc is PeripheralDescriptor {
-  return desc?.kind === 'onChip' && desc.driver === PWM_DRIVER
+  return desc?.kind === 'onChip' && desc.driver === 'timer'
 }
 
 /** 参数语义兜底（数据 ParamSpec 之外 PWM 自身的合法域）；已被规格报过的键不重复报。 */
@@ -112,13 +73,11 @@ function pwmSemanticParamIssues(desc: PeripheralDescriptor, params: Record<strin
 export function pwmIssues(config: ProjectConfig, data: DeviceData): Conflict[] {
   const out: Conflict[] = []
   const usages = derivePeripheralUsage(config, data)
-  const embassy = config.features?.embassy ?? false
-  const ch32Backend = resolveHalBackend(config, data) === 'ch32-hal'
 
   for (const desc of listPeripheralDescriptors(data.peripherals)) {
     if (!isPwmDescriptor(desc)) continue
     const usage = usages.find((u) => u.id === desc.id)
-    if (!usage?.enabled) continue
+    if (!usage?.enabled || !isTimerPwm(desc, usage.params)) continue
 
     // 1. 参数合法性（ParamSpec 同源 + PWM 语义兜底）
     const paramIssues = peripheralParamConflicts(desc, usage.params)
@@ -138,14 +97,8 @@ export function pwmIssues(config: ProjectConfig, data: DeviceData): Conflict[] {
     if (usage.remapProblems) out.push(...usage.remapProblems)
 
     // 3. 运行时占用：ch32-hal embassy 时基固定 TIM2（time-driver-tim2）
-    if (embassy && ch32Backend && desc.id === CH32_EMBASSY_TIME_DRIVER) {
-      out.push({
-        code: 'TIMER_RUNTIME_CONFLICT',
-        level: 'error',
-        message: `${desc.id} 已被 embassy 时基占用（ch32-hal time-driver-tim2），无法同时输出 PWM；请关闭 embassy 或改用其它定时器`,
-        peripheral: desc.id,
-      })
-    }
+    const conflict = timerRuntimeConflict(config, data, desc.id)
+    if (conflict) out.push(conflict)
 
     // 4. 频率可表示性（参数合法且计数时钟有效时按 HAL floor 公式判定）
     if (paramsValid) {
@@ -171,7 +124,7 @@ export function pwmIssues(config: ProjectConfig, data: DeviceData): Conflict[] {
  */
 export function pwmReadouts(config: ProjectConfig, data: DeviceData, id: string): { label: string; value: string }[] {
   const desc = findPeripheralDescriptor(data.peripherals, id)
-  if (!isPwmDescriptor(desc) || !desc.clockSource) return []
+  if (!isPwmDescriptor(desc) || !desc.clockSource || !isTimerPwm(desc, config.peripherals?.[id]?.params ?? {})) return []
   const usage = derivePeripheralUsage(config, data).find((u) => u.id === id)
   if (!usage) return []
   const rows: { label: string; value: string }[] = [{ label: '时钟域', value: desc.clockSource }]

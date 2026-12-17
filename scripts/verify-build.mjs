@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 端到端编译验证：vite-node 跑浏览器同一份生成逻辑 → 临时目录 → cargo build。
-// 用法：npm run verify:build [-- --chip CH582M] [--embassy] [--ble [--clock32k lsi|lse]] [--hal-backend <id>] [--clock-matrix]
+// 用法：npm run verify:build [-- --chip CH582M] [--embassy] [--timer-update|--timer-encoder|--timer-complementary [--timer-remap 0|1]] [--ble [--clock32k lsi|lse]] [--hal-backend <id>] [--clock-matrix]
 //   CH582 默认走 ch5xx-hal；旧 ch58x-hal（含 --legacy-hal）已随 SDK 退役，传入即报错退出。
 // M20.0：vendor HAL 默认解包 public/vendor/*.zip（与浏览器正式导出同一份字节），
 //        不自动取作者本机 reference 源码。
@@ -104,6 +104,10 @@ for (const chip of chips) {
   const entryArgs = [path.join(root, 'node_modules/vite-node/vite-node.mjs'), path.join(root, 'scripts/verify-build-entry.ts'), '--chip', chip, '--out', tmp, '--hal-backend', backend]
   if (process.argv.includes('--clock-matrix')) entryArgs.push('--clock-matrix')
   if (embassy) entryArgs.push('--embassy')
+  for (const flag of ['--timer-update', '--timer-encoder', '--timer-complementary']) {
+    if (process.argv.includes(flag)) entryArgs.push(flag)
+  }
+  if (process.argv.includes('--timer-remap')) entryArgs.push('--timer-remap', argOf('--timer-remap', 'invalid'))
   if (ble) {
     entryArgs.push('--ble', '--clock32k', clock32k)
     for (const flag of ['--ble-name', '--ble-mac', '--ble-service', '--ble-notify', '--ble-write']) {

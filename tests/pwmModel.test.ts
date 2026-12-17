@@ -44,7 +44,7 @@ function syntheticTimerData(instanceId = 'TIM5', pin = 'PB0'): DeviceData {
   const signal = `${instanceId}_CH1`
   const inst: OnChipPeripheralInstance = {
     id: instanceId,
-    driver: 'pwm',
+    driver: 'timer',
     categoryKey: 'timers',
     clockSource: 'APB1_TIMER',
     coreRoles: ['ch1'],
@@ -62,10 +62,10 @@ function syntheticTimerData(instanceId = 'TIM5', pin = 'PB0'): DeviceData {
 }
 
 describe('共享 AF 片内描述（M21 契约）', () => {
-  it('TIM2 描述：driver=pwm、pinModel=af、Timers 分类、coreRoles 与 remap 角色表', () => {
+  it('TIM2 描述：driver=timer、pinModel=af、Timers 分类、coreRoles 与 remap 角色表', () => {
     expect(findPeripheralDescriptor(data.peripherals, 'TIM2')).toMatchObject({
       kind: 'onChip',
-      driver: 'pwm',
+      driver: 'timer',
       pinModel: 'af',
       categoryKey: 'timers',
       categoryLabel: 'Timers',
@@ -106,7 +106,7 @@ describe('共享 AF 片内描述（M21 契约）', () => {
     const tim2 = findPeripheralDescriptor(data.peripherals, 'TIM2')!
     const rcc = findPeripheralDescriptor(data.peripherals, 'RCC')!
     const usart1 = findPeripheralDescriptor(data.peripherals, 'USART1')!
-    expect(roleKeysOf(tim2)).toEqual(['ch1'])
+    expect(roleKeysOf(tim2)).toEqual(['ch1', 'ch2'])
     expect(roleKeysOf(rcc)).toEqual(['mco'])
     expect(roleKeysOf(usart1)).toEqual(['tx', 'rx', 'cts', 'rts', 'ck'])
   })

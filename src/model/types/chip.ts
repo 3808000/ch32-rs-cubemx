@@ -152,6 +152,18 @@ export interface AdcInstance {
   params: Record<string, ParamSpec>
 }
 
+/** peripherals.json 中单个 mode 的描述（运行时保存在 params.opMode）。 */
+export interface PeripheralMode {
+  id: string
+  label: string
+  /** 该 mode 下可配置的参数键（对应实例 params 的键）；缺省表示全部参数。 */
+  params?: string[]
+  /** 该 mode 需要分配的核心引脚角色；缺省回退到外设类别的核心角色。 */
+  pins?: string[]
+  /** 代码生成是否已支持该 mode（缺省 true）。false 时 UI 禁止激活，避免导出不可编译的代码。 */
+  codegen?: boolean
+}
+
 /** M21：片内 AF 实例的 remap 行（角色 → 引脚；信号名约定 `<id>_<角色大写>`）。 */
 export interface OnChipRemapRoles {
   remap: number
@@ -165,7 +177,7 @@ export interface OnChipRemapRoles {
  */
 export interface OnChipPeripheralInstance {
   id: string
-  /** 生成插件驱动标识（如 'iwdg' / 'pwm' / 'mco'）。 */
+  /** 生成插件驱动标识（如 'iwdg' / 'timer' / 'mco'）。 */
   driver: string
   /**
    * 时钟源引用：clock.json sources id（如 'LSI'）或派生定时器域
@@ -182,6 +194,10 @@ export interface OnChipPeripheralInstance {
   categoryKey?: string
   /** M21：定时器计数位宽（SimplePwm 打点公式用）；缺省 16（V203 TIM2=GPTM 16-bit）。 */
   timerBits?: 16 | 32
+  /** 片内外设可选工作模式。空 pins 表示该模式不占用 AF。 */
+  modes?: PeripheralMode[]
+  /** 更新事件在本芯片中断表中的向量名。 */
+  updateIrq?: string
 }
 
 export interface PeripheralsData {

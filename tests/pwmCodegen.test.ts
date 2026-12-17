@@ -56,7 +56,7 @@ function contextOf(config: ProjectConfig, device: DeviceData = data): Peripheral
 function dualChannelData(): DeviceData {
   const inst: OnChipPeripheralInstance = {
     id: 'TIM5',
-    driver: 'pwm',
+    driver: 'timer',
     categoryKey: 'timers',
     clockSource: 'APB1_TIMER',
     coreRoles: ['ch1', 'ch2'],

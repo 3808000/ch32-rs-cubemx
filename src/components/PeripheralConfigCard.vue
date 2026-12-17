@@ -40,9 +40,12 @@ import type {
 import {
   findPeripheralDescriptor,
   planActivationPins,
+  roleKeysOf,
   type PeripheralDescriptor,
 } from '@/model/peripherals/descriptor'
 import { peripheralReadouts } from '@/model/peripherals/readouts'
+import { isTimerUpdate } from '@/model/peripherals/timer'
+import TimerUpdateIrq from '@/components/peripherals/TimerUpdateIrq.vue'
 import {
   MODE_PARAM_KEY,
   filterParamsForMode,
@@ -72,13 +75,23 @@ const readouts = computed<ReadoutRow[]>(() => peripheralReadouts(store.config, s
 
 // ---- 当前 mode 与参数集 ----
 const mode = computed(() => selectedMode(instance.value?.modes ?? [], usage.value?.params))
-const modeRoleKeys = computed(() => rolesForMode(mode.value, instance.value?.coreRoles ?? []))
+/** 实例数据声明的全部可用角色（如编码器 ch1/ch2；coreRoles 保持 ch1 兼容 PWM）。 */
+const availableRoleKeys = computed(() => (instance.value ? roleKeysOf(instance.value) : []))
+const modeRoleKeys = computed(() =>
+  rolesForMode(mode.value, instance.value?.coreRoles ?? [], availableRoleKeys.value),
+)
 const codegenBlocked = computed(() => !!mode.value && !isCodegenSupported(mode.value))
+/** 定时器 Update interrupt 模式（判定与模型 timer.ts 同源）；缺省 PWM 为 false。 */
+const isUpdateMode = computed(() => isTimerUpdate(instance.value, usage.value?.params ?? {}))
+/** 显式无引脚模式（mode.pins:[]）：隐藏 remap/通道 UI，不显示缺 CH1。 */
+const pinlessMode = computed(
+  () => instance.value?.pinModel === 'af' && mode.value !== null && modeRoleKeys.value.length === 0,
+)
 
 // ---- remap 选项（摘要形如 `remap 0: TX=PD5 RX=PD6`） ----
 const remapOptions = computed<RemapOption[]>(() => {
   const inst = instance.value
-  if (!inst || inst.pinModel !== 'af') return []
+  if (!inst || inst.pinModel !== 'af' || pinlessMode.value) return []
   return inst.remaps.map((r) => {
     const core = modeRoleKeys.value
     const summary = core.filter((role) => r.roles[role]).map((role) => `${role.toUpperCase()}=${r.roles[role]}`).join(' ')
@@ -91,7 +104,7 @@ const remapOptions = computed<RemapOption[]>(() => {
 const pinStatus = computed<PinStatusRow[]>(() => {
   const inst = instance.value
   const u = usage.value
-  if (!inst || !u) return []
+  if (!inst || !u || pinlessMode.value) return []
   if (inst.pinModel !== 'af') {
     return u.pins.map((p) => ({ label: p.role, pin: p.pin, ok: true }))
   }
@@ -153,17 +166,26 @@ const pinsOpen = computed({
 })
 
 // ---- 动作 ----
-/** 激活与切换档位共用同一份计划。所有覆盖和释放都确认后才提交。 */
-async function activate(modeId?: string, remap?: number): Promise<void> {
+/**
+ * 激活、切换模式与动态引脚参数（如互补 PWM pairs）共用同一份计划。
+ * 目标模式通过 selectedMode(modes, 合并后 params) 解析动态子集引脚与参数；
+ * 所有覆盖和释放都经 requestPeripheral 整组确认后才提交。
+ */
+async function activate(
+  modeId?: string,
+  remap?: number,
+  paramOverrides?: Record<string, string | number | boolean>,
+): Promise<void> {
   const inst = instance.value
   const u = usage.value
   if (!inst || !u) return
-  const nextMode = modeId ? (inst.modes.find((m) => m.id === modeId) ?? mode.value) : mode.value
+  const params = { ...u.params, ...(paramOverrides ?? {}) }
+  if (modeId) params[MODE_PARAM_KEY] = modeId
+  const nextMode = selectedMode(inst.modes, params)
   if (nextMode && !isCodegenSupported(nextMode)) {
     store.notify(`${inst.id} 的 ${nextMode.label} mode 已由 HAL 支持，但代码生成尚未实现，暂不能激活`, 'warning')
     return
   }
-  const params = { ...u.params }
   if (nextMode) params[MODE_PARAM_KEY] = nextMode.id
 
   // 无 AF 引脚（ADC/片内外设）或数据无 remap 档：只切换启用状态，不分配引脚。
@@ -173,13 +195,29 @@ async function activate(modeId?: string, remap?: number): Promise<void> {
   }
 
   const target = inst.remaps.find(r => r.remap === (remap ?? u.remap)) ?? inst.remaps[0]
-  const roleKeys = rolesForMode(nextMode, inst.coreRoles)
-  const targets = planActivationPins(inst.kind, inst.id, target.roles, roleKeys)
-  const targetPins = new Set(targets.map(t => t.pin))
-  // CTS/RTS/CK/NSS 等可选引脚由用户管理。
-  const managedRoles = new Set([...inst.coreRoles, ...roleKeys])
-  const release = u.pins.filter(p => !targetPins.has(p.pin) && managedRoles.has(p.role)).map(p => p.pin)
-  await requestPeripheral(inst.id, { enabled: true, params, remap: target.remap }, targets, release)
+  const available = roleKeysOf(inst)
+  const roleKeys = rolesForMode(nextMode, inst.coreRoles, available)
+  const planned = planActivationPins(inst.kind, inst.id, target.roles, roleKeys)
+  const targetPins = new Set(planned.map(t => t.pin))
+  const defaultRemap = inst.remaps[0]?.remap
+  // 已按同一路由（AF + 信号 + remap）分配的引脚不再重复申请覆盖，避免无谓确认与标签丢失。
+  const sameRoute = (t: { pin: string; signal: string }) => {
+    const existing = store.assignmentOf(t.pin)
+    return (
+      existing?.mode === 'AF'
+      && existing.function === t.signal
+      && (existing.remap === target.remap || (existing.remap === undefined && target.remap === defaultRemap))
+    )
+  }
+  const targets = planned.filter(t => !sameRoute(t))
+  // 定时器各模式独占实例，切换时一并清理残留通道（含互补通道）。串口等外设仍由用户管理可选引脚。
+  const release = u.pins
+    .filter(p => !targetPins.has(p.pin) && (inst.driver === 'timer' || inst.coreRoles.includes(p.role)))
+    .map(p => p.pin)
+  const state = nextMode?.pins?.length !== 0 ? { enabled: true, params, remap: target.remap } : { enabled: true, params }
+  // 三对互补输出换档时把受影响的主脚和互补脚放进同一个确认框。
+  const grouped = nextMode?.id === 'complementary' || mode.value?.id === 'complementary'
+  await requestPeripheral(inst.id, state, targets, release, grouped ? 'group' : 'each')
 }
 
 /** 工作区已整组确认停用时无需逐个重复询问。 */
@@ -187,7 +225,7 @@ async function deactivate(releasePins = true, confirmEachPin = true): Promise<vo
   const u = usage.value
   if (!u) return
   const state = { ...store.peripherals[u.id], enabled: false, params: store.peripherals[u.id]?.params ?? {} }
-  await requestPeripheral(u.id, state, [], releasePins ? u.pins.map(p => p.pin) : [], confirmEachPin)
+  await requestPeripheral(u.id, state, [], releasePins ? u.pins.map(p => p.pin) : [], confirmEachPin ? 'each' : 'confirmed')
 }
 
 /** 卡片头 Activate/Deactivate 链接（workspace 模式由页头对话框调用 activate/deactivate）。 */
@@ -199,17 +237,32 @@ async function setActive(active: boolean): Promise<void> {
   await deactivate(true)
 }
 
-function setParam(key: string, value: string | number | boolean) {
+async function setParam(key: string, value: string | number | boolean): Promise<void> {
+  const inst = instance.value
   const u = usage.value
-  if (!u) return
+  if (!inst || !u) return
+  const params = { ...u.params, [key]: value }
+  const nextMode = selectedMode(inst.modes, params)
+  if (nextMode) {
+    const nextRoles = rolesForMode(nextMode, inst.coreRoles, availableRoleKeys.value)
+    const modeChanged = nextMode.id !== mode.value?.id
+    const pinsChanged = nextRoles.length !== modeRoleKeys.value.length
+      || nextRoles.some((role, i) => role !== modeRoleKeys.value[i])
+    // 动态模式（如互补 PWM 的 pairs）改变所需通道时，与模式切换走同一整组确认/撤回计划。
+    if (modeChanged || pinsChanged) {
+      await activate(nextMode.id, undefined, params)
+      return
+    }
+  }
   store.setPeripheral(props.id, {
     enabled: u.enabled,
-    params: { ...u.params, [key]: value },
-    remap: instance.value?.pinModel === 'af' ? (u.remap ?? undefined) : undefined,
+    params,
+    remap: inst.pinModel === 'af' ? (u.remap ?? undefined) : undefined,
   })
 }
 
 function switchRemap(target: number) {
+  if (pinlessMode.value) return
   if (instance.value?.remaps.some(row => row.remap === target)) return activate(undefined, target)
 }
 
@@ -248,7 +301,22 @@ defineExpose({ activate, deactivate, setActive })
         <!-- 当前 mode 与代码生成能力提示 -->
         <div v-if="mode && workspace" class="pc-mode-line">
           <span class="pc-mode-label">Mode</span>
-          <span class="pc-mode-value">{{ mode.label }}</span>
+          <!-- 只按已提交的模式显示选中态，取消覆盖确认时不改变控件状态。 -->
+          <el-button-group
+            v-if="usage.enabled && instance.driver === 'timer' && instance.modes.length > 1"
+            :aria-label="`${id} 工作模式`"
+          >
+            <el-button
+              v-for="option in instance.modes"
+              :key="option.id"
+              size="small"
+              :type="option.id === mode.id ? 'primary' : 'default'"
+              :aria-pressed="option.id === mode.id"
+              :disabled="!isCodegenSupported(option)"
+              @click="option.id !== mode.id && activate(option.id)"
+            >{{ option.label }}</el-button>
+          </el-button-group>
+          <span v-else class="pc-mode-value">{{ mode.label }}</span>
           <el-tag v-if="codegenBlocked" size="small" type="warning">代码生成待支持</el-tag>
         </div>
 
@@ -269,9 +337,11 @@ defineExpose({ activate, deactivate, setActive })
         <!-- 片内外设时钟源兜底提示：数据声明 clockSource 且模型未给读数（读数已含时钟域时不重复） -->
         <div v-if="instance.clockSource && !readouts.length" class="pc-clock-hint">时钟源：{{ instance.clockSource }}</div>
 
-        <!-- AF 外设：Remap / 引脚分配 -->
+        <TimerUpdateIrq v-if="isUpdateMode && usage.enabled && instance.updateIrq" :irq="instance.updateIrq" />
+
+        <!-- AF 外设：Remap / 引脚分配（显式无引脚模式如 Update interrupt 隐藏） -->
         <PinRemapPanel
-          v-if="instance.pinModel === 'af'"
+          v-if="instance.pinModel === 'af' && !pinlessMode"
           v-model:open="pinsOpen"
           :options="remapOptions"
           :remap="usage.remap"

@@ -3,6 +3,8 @@
 import type { Conflict, DeviceData, PeripheralState, ProjectConfig } from '@/model/types'
 import { categoryOfPeripheral } from '@/model/device'
 import { listPeripheralDescriptors } from './descriptor'
+import { isTimerUpdate } from './timer'
+import { selectedMode } from './modes'
 import { resolvePeripheralRemap } from './remap'
 
 export interface PeripheralPinUsage {
@@ -67,6 +69,31 @@ export function derivePeripheralUsage(config: ProjectConfig, data: DeviceData): 
 
     // USART/SPI/I2C 及片内 AF 实例：统一走 remap 解析（候选档、引脚锁定、实例选择同源）。
     const resolved = resolvePeripheralRemap(config, data, desc)
+    // 一个定时器只能运行一种模式。其他通道不能占着引脚却被生成器忽略。
+    if (desc.driver === 'timer') {
+      // remap 表可能只覆盖部分通道，手工选择的其余 AF 也要能定位和整组释放。
+      for (const { pin, mode, function: signal } of pins) {
+        if (mode !== 'AF' || !signal?.startsWith(desc.id + '_')) continue
+        if (resolved.pins.some(p => p.pin === pin)) continue
+        resolved.pins.push({ pin, signal, role: signal.slice(desc.id.length + 1).toLowerCase() })
+      }
+      if (state && isTimerUpdate(desc, state.params)) {
+        out.push({
+          id: desc.id, category: desc.kind, enabled: state.enabled || resolved.pins.length > 0,
+          remap: null, pins: resolved.pins, params: mergeParams(desc.params, state),
+        })
+        continue
+      }
+      const roles = selectedMode(desc.modes, state?.params)?.pins ?? desc.coreRoles
+      const extra = resolved.pins.filter(p => !roles.includes(p.role))
+      if (extra.length) {
+        resolved.remapProblems ??= []
+        resolved.remapProblems.push({
+          code: 'TIMER_MODE_CONFLICT', level: 'error', peripheral: desc.id, pins: extra.map(p => p.pin),
+          message: `${desc.id} 当前模式不使用 ${extra.map(p => p.signal).join('、')}，请释放引脚或切换模式`,
+        })
+      }
+    }
     const enabled = resolved.pins.length > 0 || !!state?.enabled
     out.push({ id: desc.id, category: desc.kind, enabled, ...resolved, params: mergeParams(desc.params, state) })
   }

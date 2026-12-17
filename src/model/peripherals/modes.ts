@@ -2,19 +2,10 @@
 // mode id 存放在 PeripheralState.params.opMode（不是 params.mode）：SPI 已用 params.mode
 // 表示 CPOL/CPHA（MODE_0..MODE_3），复用会破坏现有代码生成参数。
 // M20.1：自 components/peripherals/modes.ts 移入模型层（同一实现），供统一外设描述消费。
-import type { ParamSpec } from '@/model/types'
+import type { PeripheralMode } from '@/model/types'
+import { complementaryChannels, selectedPairs } from './complementaryChannels'
 
-/** peripherals.json 中单个 mode 的描述（仅 UI/配置层，运行时保存在 params.opMode）。 */
-export interface PeripheralMode {
-  id: string
-  label: string
-  /** 该 mode 下可配置的参数键（对应实例 params 的键）；缺省表示全部参数。 */
-  params?: string[]
-  /** 该 mode 需要分配的核心引脚角色；缺省回退到外设类别的核心角色。 */
-  pins?: string[]
-  /** 代码生成是否已支持该 mode（缺省 true）。false 时 UI 禁止激活，避免导出不可编译的代码。 */
-  codegen?: boolean
-}
+export type { PeripheralMode } from '@/model/types'
 
 /** PeripheralState.params 中保存当前 mode id 的键。 */
 export const MODE_PARAM_KEY = 'opMode'
@@ -53,28 +44,38 @@ export function selectedMode(
   params: Record<string, string | number | boolean> | null | undefined,
 ): PeripheralMode | null {
   if (modes.length === 0) return null
-  const raw = params?.[MODE_PARAM_KEY]
-  if (typeof raw === 'string') {
-    const hit = modes.find((m) => m.id === raw)
-    if (hit) return hit
+  const mode = modes.find(m => m.id === params?.[MODE_PARAM_KEY]) ?? modes[0]
+  if (mode.id !== 'complementary') return mode
+
+  // 从器件表的通道全集中选择成对引脚和比较值，使界面、预检和导出报告一致。
+  const pairs = selectedPairs(params?.pairs)
+  const pins = pairs.flatMap(c => [c.main, c.complementary])
+  return {
+    ...mode,
+    pins: mode.pins?.filter(role => pins.some(pin => pin === role)),
+    params: mode.params?.filter(key =>
+      !complementaryChannels.some(c => c.duty === key) || pairs.some(c => c.duty === key)),
   }
-  return modes[0]
 }
 
 /** 按 mode 声明的参数键过滤参数表；未声明 params 时返回全部。 */
-export function filterParamsForMode(
-  entries: [string, ParamSpec][],
+export function filterParamsForMode<T>(
+  entries: [string, T][],
   mode: PeripheralMode | null,
-): [string, ParamSpec][] {
+): [string, T][] {
   if (!mode?.params?.length) return entries
   const keys = new Set(mode.params)
   return entries.filter(([key]) => keys.has(key))
 }
 
-/** mode 需要的核心角色：过滤掉不属于该外设类别的键；空集回退到 fallback。 */
-export function rolesForMode(mode: PeripheralMode | null, fallback: string[]): string[] {
-  if (!mode?.pins?.length) return fallback
-  const allowed = new Set(fallback)
+/**
+ * mode 需要的核心角色：显式 pins:[] 表示该模式无引脚，直接返回 []；
+ * 缺省 pins 或过滤后无合法角色时仍回退到 fallback（保持既有模式行为）。
+ */
+export function rolesForMode(mode: PeripheralMode | null, fallback: string[], available = fallback): string[] {
+  if (!mode || mode.pins === undefined) return fallback
+  if (mode.pins.length === 0) return []
+  const allowed = new Set(available)
   const roles = mode.pins.filter((role) => allowed.has(role))
   return roles.length > 0 ? roles : fallback
 }

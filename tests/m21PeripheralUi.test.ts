@@ -133,13 +133,13 @@ describe('derivePeriCategories：按描述的 categoryKey/categoryLabel 归类',
     expect(cats[1]).toEqual({ key: 'system', label: 'System', ids: ['IWDG'] })
   })
 
-  it('V203 真实数据：配置型 TIM2 与既有仅展示定时器合并，原排序不变（不落 System）', () => {
+  it('V203 真实数据：配置型 TIM1/TIM2 与既有仅展示定时器合并，原排序不变（不落 System）', () => {
     descriptorOverride.value = null // 走真实描述：TIM2 由 peripherals.json 的 categoryKey=timers 声明
     const cats = derivePeriCategories(getDeviceData('CH32V203C8T6'))
     const timers = cats.find((c) => c.key === 'timers')
     const system = cats.find((c) => c.key === 'system')
     expect(timers?.label).toBe('Timers')
-    // TIM2 来自描述（categoryKey=timers），TIM1/TIM3/TIM4 来自 remap 信号推导；合并后按实例名排序（M20 以前顺序）
+    // TIM1/TIM2 来自描述（categoryKey=timers），TIM3/TIM4 来自 remap 信号推导；合并后按实例名排序（M20 以前顺序）
     expect(timers?.ids).toEqual(['TIM1', 'TIM2', 'TIM3', 'TIM4'])
     expect(system?.ids).toEqual(['IWDG', 'RCC'])
     expect(system?.ids).not.toContain('TIM2')

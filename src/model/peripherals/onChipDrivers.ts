@@ -1,7 +1,7 @@
 // 片内外设驱动及其导出所需能力，器件校验与生成器共用。
 export const ON_CHIP_DRIVERS = {
   iwdg: { requiresGeneratedClock: false },
-  pwm: { requiresGeneratedClock: true },
+  timer: { requiresGeneratedClock: true },
   mco: { requiresGeneratedClock: true },
 } as const
 
