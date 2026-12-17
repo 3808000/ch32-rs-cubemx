@@ -60,7 +60,7 @@ export function saveProject(config: ProjectConfig, file: ProjectFile | null = nu
   lastSavedText = text
 }
 
-export function restoreProject(): ProjectSource | null {
+export function restoreProject(onError?: (message: string) => void): ProjectSource | null {
   lastSavedText = null
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -71,7 +71,8 @@ export function restoreProject(): ProjectSource | null {
     const config = parseConfig(file ? file.baseline : raw)
     lastSavedText = JSON.stringify(config)
     return { file: file || null, config }
-  } catch {
+  } catch (error) {
+    onError?.(error instanceof SyntaxError ? '本地快照不是合法的 JSON' : String(error))
     return null
   }
 }

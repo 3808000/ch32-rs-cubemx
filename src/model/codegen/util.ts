@@ -1,16 +1,21 @@
 // 生成期小工具：确定性命名/数值格式化 + 引脚与外设标识符换算。
 // 约束：输出不含时间戳/随机值；同一输入必得同一字符串。
-import type { DeviceData, ProjectConfig } from '@/model/types'
+// 命名函数统一由 @/model/naming 提供，本文件保留原导出名以兼容既有导入。
+import { identWithPrefix, labelToIdent, pinIdent } from '@/model/naming'
+import type { DeviceData } from '@/model/types'
+
+export { identWithPrefix, labelToIdent, pinIdent }
 
 /** 工程名 → 合法 cargo 包名（小写连字符；空/数字开头兜底） */
 export function sanitizePackageName(name: string): string {
-  let s = (name ?? '')
+  let s = String(name ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
   if (!s) s = 'ch32-project'
-  if (/^[0-9]/.test(s)) s = `app-${s}`
+  // Cargo 禁止二进制目标与构建目录重名。
+  if (/^[0-9]/.test(s) || ['build', 'deps', 'examples', 'incremental'].includes(s)) s = `app-${s}`
   return s
 }
 
@@ -36,11 +41,6 @@ export function typeNameOf(id: string): string {
   return id.charAt(0).toUpperCase() + id.slice(1).toLowerCase()
 }
 
-/** 引脚名 → 小写标识符（PD6 → pd6） */
-export function pinIdent(pin: string): string {
-  return pin.toLowerCase()
-}
-
 /** 配置模型 pull → ch32-hal 枚举变体名 */
 export function pullVariant(pull: string | undefined): 'Up' | 'Down' | 'None' {
   if (pull === 'UP') return 'Up'
@@ -57,10 +57,4 @@ export function periType(pin: string): string {
 export function dmaChannelPeriph(data: DeviceData, request: string): string | null {
   const e = data.dma?.requests.find((r) => r.request === request)
   return e ? `DMA1_CH${e.channel}` : null
-}
-
-/** 标签/引脚标识符加用户前缀（snake_case：prefix + '_' + ident） */
-export function identWithPrefix(config: ProjectConfig, base: string): string {
-  const prefix = config.naming?.prefix?.trim() ?? ''
-  return prefix ? `${prefix}_${base}` : base
 }

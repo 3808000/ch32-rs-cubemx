@@ -120,6 +120,48 @@ describe('renderIrq：irq.rs 内容', () => {
     expect(c).not.toContain('Interrupt::RTCAlarm')
   })
 
+  it('重复 IRQ 按规范键后者生效：后出现的禁用项覆盖先前启用项', () => {
+    expect(
+      renderIrq(
+        baseConfig({
+          interrupts: [
+            { irq: 'tim2', enabled: true, priority: 4 },
+            { irq: 'TIM2', enabled: false, priority: 0 },
+          ],
+        }),
+        v003,
+      ),
+    ).toBeNull()
+    const items = enabledIrqs(
+      baseConfig({
+        interrupts: [
+          { irq: 'USART1', enabled: true, priority: 4 },
+          { irq: 'usart1', enabled: true, priority: 2 },
+        ],
+      }),
+      v003,
+    )
+    expect(items).toEqual([{ irq: 'USART1', pac: 'USART1', number: 32, priority: 2 }])
+  })
+
+  it('H417 混合大小写：规范键匹配且保留设备表显示名', () => {
+    const file = renderIrq(
+      baseConfig({
+        chip: 'CH32H417QEU6',
+        interrupts: [
+          { irq: 'USBPDWakeUP', enabled: true, priority: 14 },
+          { irq: 'usbpdwakeup', enabled: true, priority: 3 },
+        ],
+      }),
+      h417,
+    )
+    const c = file!.content
+    // 后出现的条目生效；注释保留设备表原名 USBPDWakeUP，PAC 枚举仍为全大写
+    expect(c).toContain('// USBPDWakeUP')
+    expect(c).toContain('Interrupt::USBPDWAKEUP.set_priority(Priority::P3);')
+    expect(c).not.toContain('Priority::P14')
+  })
+
   it('双核 base 前缀：v3f/src/generated/irq.rs', () => {
     const file = renderIrq(
       baseConfig({ chip: 'CH32H417QEU6', interrupts: [{ irq: 'USART1', enabled: true, priority: 0 }] }),
@@ -212,6 +254,19 @@ describe('中断冲突规则', () => {
     expect(c.message).toContain('P2')
   })
 
+  it('IRQ_PRIORITY_DUPLICATE：同一 IRQ 的大小写重复项按后者归一，不互相告警', () => {
+    const out = checkConflicts(
+      baseConfig({
+        interrupts: [
+          { irq: 'USART1', enabled: true, priority: 2 },
+          { irq: 'usart1', enabled: true, priority: 2 },
+        ],
+      }),
+      v003,
+    )
+    expect(hasCode(out, 'IRQ_PRIORITY_DUPLICATE')).toBe(false)
+  })
+
   it('IRQ_PRIORITY_DUPLICATE：仅启用项参与，禁用项不告警', () => {
     const out = checkConflicts(
       baseConfig({
@@ -257,6 +312,21 @@ describe('中断冲突规则', () => {
     expect(hasCode(blocking, 'IRQ_EMBASSY_NOT_ENABLED')).toBe(false)
   })
 
+  it('IRQ_EMBASSY_NOT_ENABLED：重复项后者禁用时按禁用处理', () => {
+    const out = checkConflicts(
+      baseConfig({
+        features: { embassy: true, debugPrint: false },
+        peripherals: { USART1: { enabled: true, params: {} } },
+        interrupts: [
+          { irq: 'USART1', enabled: true, priority: 1 },
+          { irq: 'usart1', enabled: false, priority: 1 },
+        ],
+      }),
+      v003,
+    )
+    expect(hasCode(out, 'IRQ_EMBASSY_NOT_ENABLED')).toBe(true)
+  })
+
   it('IRQ_EMBASSY_NOT_ENABLED：I2C 的 EV/ER 双中断分别提示', () => {
     const out = checkConflicts(
       baseConfig({
@@ -296,24 +366,34 @@ describe('parseProjectFile interruptions 校验', () => {
     expect(parse({}).interrupts).toBeUndefined()
   })
 
-  it('非数组忽略；非法项逐条过滤', () => {
-    expect(parse({ interrupts: 'USART1' }).interrupts).toBeUndefined()
+  it.each([
+    ['interrupts', 'USART1'],
+    ['interrupts[0]', [null]],
+    ['interrupts[0].irq', [{ irq: '', enabled: true, priority: 1 }]],
+    ['interrupts[0].enabled', [{ irq: 'TIM2', enabled: 'true', priority: 1 }]],
+    ['interrupts[0].priority', [{ irq: 'TIM2', enabled: true, priority: 16 }]],
+  ])('非法中断配置返回字段路径 %s，避免静默丢弃关闭项', (path, interrupts) => {
+    const result = parseProjectFile(JSON.stringify({ version: 1, chip: 'CH32V003F4P6', interrupts }))
+    expect(result).toEqual({ error: expect.stringContaining(path) })
+  })
 
-    const config = parse({
-      interrupts: [
-        null,
-        'USART1',
-        { irq: 42, enabled: true, priority: 1 },
-        { irq: '', enabled: true, priority: 1 },
-        { irq: 'USART1', enabled: 'true', priority: 1 },
-        { irq: 'USART1', enabled: true, priority: '1' },
-        { irq: 'USART1', enabled: true, priority: 1.5 },
-        { irq: 'USART1', enabled: true, priority: -1 },
-        { irq: 'USART1', enabled: true, priority: 16 },
-        { irq: 'USART1', enabled: true, priority: 1 },
-      ],
-    })
-    expect(config.interrupts).toEqual([{ irq: 'USART1', enabled: true, priority: 1 }])
+  it('导入去重：规范键后者生效，并还原 H417 设备表原名', () => {
+    const result = parseProjectFile(
+      JSON.stringify({
+        version: 1,
+        chip: 'CH32H417QEU6',
+        interrupts: [
+          { irq: 'usbpdwakeup', enabled: true, priority: 4 },
+          { irq: 'USBPDWakeUP', enabled: false, priority: 1 },
+          { irq: 'rtcalarm', enabled: true, priority: 2 },
+        ],
+      }),
+    )
+    if ('error' in result) throw new Error(result.error)
+    expect(result.config.interrupts).toEqual([
+      { irq: 'USBPDWakeUP', enabled: false, priority: 1 },
+      { irq: 'RTCAlarm', enabled: true, priority: 2 },
+    ])
   })
 
   it('序列化往返保留 interrupts', () => {

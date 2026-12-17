@@ -16,11 +16,10 @@ import type {
   PinAssignment,
   ProjectConfig,
 } from '@/model/types'
-import { labelToIdent } from '@/model/conflicts'
+import { identWithPrefix, normalizeIdent, uniqueIdent } from '@/model/naming'
 import { clockExportIssue, computeClock, matchPreset, mergeClockConfig, sysclkSourceDivider } from '@/model/clock'
 import { enabledUsage, type PeripheralUsage } from '@/model/peripherals'
 import type { GeneratedPeripheralField } from '../peripheralPlugins'
-import { identWithPrefix, pinIdent } from '../util'
 
 export type ModField = GeneratedPeripheralField
 
@@ -87,11 +86,6 @@ export function gpioCount(config: ProjectConfig, data: DeviceData): number {
   return gpioPins(config, data).length
 }
 
-/** GPIO 字段名：标签优先，其次引脚名；统一加工程前缀并 snake_case（与 ch32 pins 一致）。 */
-export function fieldIdent(config: ProjectConfig, a: PinAssignment): string {
-  return identWithPrefix(config, a.label ? labelToIdent(a.label) : pinIdent(a.pin))
-}
-
 /** SPI0 的 NSS 引脚（若分配）：HAL 不消费 NSS，生成独立软件片选 Output（D4）。 */
 export interface NssPin {
   pin: string
@@ -107,10 +101,19 @@ export function spiNssPin(config: ProjectConfig, usages: PeripheralUsage[]): Nss
   const nss = u?.pins.find((p) => p.role === 'nss')
   if (!u || !nss) return null
   const base = `${u.id.toLowerCase()}_nss`
-  const label = (config.pins ?? []).find((a) => a.pin === nss.pin)?.label
+  const assignment = (config.pins ?? []).find((a) => a.pin === nss.pin)
+  const labelBase = assignment?.label ? normalizeIdent(assignment.label) : ''
+  // NSS 字段位于 mod.rs 的 Generated 结构内，需避开固定字段与已启用外设字段
+  const reserved = new Set<string>(['pins', 'exti', 'ble_console'])
+  for (const cat of ['usart', 'spi', 'i2c', 'adc'] as const) {
+    for (const usage of enabledUsage(usages, cat)) {
+      reserved.add(usage.id.toLowerCase())
+      if (cat === 'adc') for (const p of usage.pins) reserved.add(p.role.toLowerCase())
+    }
+  }
   return {
     pin: nss.pin,
-    field: identWithPrefix(config, label ? labelToIdent(label) : base),
+    field: uniqueIdent(identWithPrefix(config, labelBase || base), reserved),
     typeName: `${u.id.charAt(0).toUpperCase()}${u.id.slice(1).toLowerCase()}Nss`,
     initFn: `init_${u.id.toLowerCase()}_nss`,
   }

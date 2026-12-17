@@ -3,6 +3,7 @@
 export type ConflictLevel = 'error' | 'warning'
 
 export type ConflictCode =
+  | 'PROJECT_CONFIG_INVALID'
   | 'UNKNOWN_PIN'
   | 'DUPLICATE_PIN'
   | 'PIN_NOT_CONFIGURABLE'
@@ -11,6 +12,8 @@ export type ConflictCode =
   | 'EXTI_ON_NON_INPUT'
   | 'EXTI_LINE_CONFLICT'
   | 'DUPLICATE_LABEL'
+  // 命名：前缀/标签规范化或关键字转义（warning，生成器已产出合法标识符）
+  | 'RUST_IDENT_INVALID'
   | 'AF_SIGNAL_DUPLICATE'
   | 'ANALOG_DUPLICATE'
   | 'USART_RX_MISSING'

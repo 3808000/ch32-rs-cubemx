@@ -29,7 +29,7 @@ export function renderCoreGenerated(
   // 插件字段已是公共 name/type/call；仅在 EJS 数据创建处映射为模板的 name/type/init
   for (const f of peripheralFields) fields.push(f)
 
-  const console = config.features.ble ? data.peripherals.ble?.console : undefined
+  const console = config.features?.ble ? data.peripherals.ble?.console : undefined
   if (console) {
     fields.push({
       name: 'ble_console',

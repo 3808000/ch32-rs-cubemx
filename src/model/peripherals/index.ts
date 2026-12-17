@@ -1,8 +1,9 @@
 // 外设实例推导：从 AF/ANALOG 引脚配置 + 显式启用状态归并出外设使用情况。
 // 契约：derivePeripheralUsage(config, data) → PeripheralUsage[]（codegen 与 UI 共用）。
-import type { DeviceData, PeripheralState, ProjectConfig } from '@/model/types'
+import type { Conflict, DeviceData, PeripheralState, ProjectConfig } from '@/model/types'
 import { categoryOfPeripheral } from '@/model/device'
-import { listPeripheralDescriptors, roleKeysOf } from './descriptor'
+import { listPeripheralDescriptors } from './descriptor'
+import { resolvePeripheralRemap } from './remap'
 
 export interface PeripheralPinUsage {
   role: string // 'tx' | 'rx' | 'sck' | ... | 'ADC_IN0'
@@ -16,6 +17,7 @@ export interface PeripheralUsage {
   enabled: boolean
   remap: number | null
   pins: PeripheralPinUsage[]
+  remapProblems?: Conflict[]
   params: Record<string, string | number | boolean>
 }
 
@@ -63,24 +65,10 @@ export function derivePeripheralUsage(config: ProjectConfig, data: DeviceData): 
       continue
     }
 
-    // USART/SPI/I2C 及片内 AF 实例：AF 引脚推导，角色键由统一描述给出（信号前缀隔离）。
-    const af = pins.filter((p) => p.mode === 'AF' && p.function?.startsWith(`${desc.id}_`))
-    const enabled = af.length > 0 || !!state?.enabled
-    const pinUsage: PeripheralPinUsage[] = []
-    for (const role of roleKeysOf(desc)) {
-      const sig = `${desc.id}_${role.toUpperCase()}`
-      const a = af.find((x) => x.function === sig)
-      if (a) pinUsage.push({ role, pin: a.pin, signal: sig })
-    }
-    // remap：显式指定 > 引脚公共档 > 第一档
-    let remap: number | null = state?.remap ?? null
-    if (remap === null && pinUsage.length > 0) {
-      const sets = pinUsage.map((u) => new Set(desc.remaps.filter((x) => x.roles[u.role] === u.pin).map((x) => x.remap)))
-      const common = sets.reduce((acc, s) => new Set([...acc].filter((x) => s.has(x))))
-      remap = common.size > 0 ? Math.min(...common) : desc.remaps[0]?.remap ?? 0
-    }
-    if (remap === null) remap = desc.remaps[0]?.remap ?? 0
-    out.push({ id: desc.id, category: desc.kind, enabled, remap, pins: pinUsage, params: mergeParams(desc.params, state) })
+    // USART/SPI/I2C 及片内 AF 实例：统一走 remap 解析（候选档、引脚锁定、实例选择同源）。
+    const resolved = resolvePeripheralRemap(config, data, desc)
+    const enabled = resolved.pins.length > 0 || !!state?.enabled
+    out.push({ id: desc.id, category: desc.kind, enabled, ...resolved, params: mergeParams(desc.params, state) })
   }
 
   return out

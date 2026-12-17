@@ -22,7 +22,7 @@
 import type { ClockConfig, Conflict, DeviceData, ProjectConfig } from '@/model/types'
 import { computeClock, mergeClockConfig, sourceFreqMhz } from '@/model/clock'
 import { derivePeripheralUsage } from './index'
-import { findPeripheralDescriptor, onChipParamConflicts } from './descriptor'
+import { findPeripheralDescriptor, peripheralParamConflicts } from './descriptor'
 import type { PeripheralDescriptor } from './descriptor'
 
 /** MCO 名义上限（MHz）：HAL 把输出引脚配成 GPIO 50MHz 档（见文件头 gpio.rs 依据）。 */
@@ -147,7 +147,7 @@ export function resolveMco(config: ProjectConfig, data: DeviceData, id: string):
   const pin = usage.pins.find((entry) => entry.role === role)?.pin ?? null
   const remap = usage.remap
   const clock = declared ? sourceClock(config, data, source) : { modeled: false, mhz: null }
-  const problems = onChipParamConflicts(desc, usage.params)
+  const problems = peripheralParamConflicts(desc, usage.params)
 
   if (!declared) {
     if (!problems.some((issue) => issue.parameter === 'source')) {
@@ -187,7 +187,7 @@ export function resolveMco(config: ProjectConfig, data: DeviceData, id: string):
   }
 
   // 引脚：HAL Mco::new 必须拿到引脚单例；未分配（仅显式启用）时无法生成。
-  // 引脚是否属于 MCO 的 remap 表由通用 remap 规则（peripheralRules）报 REMAP_UNDEFINED，此处不重复。
+  // 已分配引脚时的 remap/锁定/实例选择冲突复用统一 remap 解析（与 PWM/USART 同源）。
   if (pin === null) {
     const hintPin = Object.values(desc.remaps[0]?.roles ?? {})[0]
     problems.push({
@@ -197,15 +197,8 @@ export function resolveMco(config: ProjectConfig, data: DeviceData, id: string):
       peripheral: id,
       pins: hintPin ? [hintPin] : undefined,
     })
-  } else if (!desc.remaps.some((route) => route.remap === remap && route.roles[role] === pin)) {
-    problems.push({
-      code: 'REMAP_MISMATCH',
-      level: 'error',
-      message: `${id} remap=${remap} 不支持 ${signal}@${pin}`,
-      peripheral: id,
-      pins: [pin],
-    })
   }
+  if (usage.remapProblems) problems.push(...usage.remapProblems)
 
   return {
     id,

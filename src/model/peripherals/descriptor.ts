@@ -5,7 +5,7 @@ import type {
   PeripheralsData,
   Conflict,
 } from '@/model/types'
-import { modesOf, type PeripheralMode } from './modes'
+import { MODE_PARAM_KEY, modesOf, type PeripheralMode } from './modes'
 
 export type PeriKind = 'usart' | 'spi' | 'i2c' | 'adc' | 'onChip'
 
@@ -181,20 +181,31 @@ function parameterIssue(spec: ParamSpec, value: unknown): string | undefined {
 }
 
 /** 配置界面和生成入口共用这组按 ParamSpec 得出的字段错误。 */
-export function onChipParamConflicts(
+export function peripheralParamConflicts(
   desc: PeripheralDescriptor,
   params: Record<string, string | number | boolean>,
 ): Conflict[] {
   const out: Conflict[] = []
   for (const [key, spec] of Object.entries(desc.params)) {
-    const issue = parameterIssue(spec, Object.hasOwn(params, key) ? params[key] : spec.default)
+    // HAL 波特率和频率均以整数传入，旧器件表尚未显式标注 integer。
+    const value = Object.hasOwn(params, key) ? params[key] : spec.default
+    const issue = parameterIssue(spec, value) ?? (
+      (key === 'baudrate' || key === 'frequency') && !Number.isInteger(value) ? '必须为整数' : undefined
+    )
     if (!issue) continue
     out.push({
       code: 'PERIPHERAL_PARAM_INVALID',
       level: 'error',
-      message: `${desc.id} 参数「${spec.label ?? key}」${issue}`,
+      message: `peripherals.${desc.id}.params.${key} 参数「${spec.label ?? key}」${issue}`,
       peripheral: desc.id,
       parameter: key,
+    })
+  }
+  const mode = params[MODE_PARAM_KEY]
+  if (mode !== undefined && !desc.modes.some(m => m.id === mode && m.codegen !== false)) {
+    out.push({
+      code: 'PERIPHERAL_PARAM_INVALID', level: 'error', peripheral: desc.id, parameter: MODE_PARAM_KEY,
+      message: `peripherals.${desc.id}.params.${MODE_PARAM_KEY} 工作模式不存在或尚不支持生成`,
     })
   }
   return out

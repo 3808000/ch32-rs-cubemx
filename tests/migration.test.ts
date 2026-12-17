@@ -55,11 +55,11 @@ describe('未知字段保留', () => {
     expect(config.dma).toEqual(dma)
   })
 
-  it('非法 interrupts 不因展开而泄漏（保持宽容过滤）', () => {
-    const config = expectConfig(
+  it('非法 interrupts 在展开前拒绝，指出具体字段', () => {
+    const result = parseProjectFile(
       JSON.stringify({ version: 1, chip: 'CH32V003F4P6', interrupts: 'not-an-array' }),
     )
-    expect(config.interrupts).toBeUndefined()
+    expect(result).toEqual({ error: expect.stringContaining('interrupts') })
   })
 })
 

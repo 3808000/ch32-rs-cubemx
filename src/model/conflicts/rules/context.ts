@@ -1,8 +1,10 @@
 // 冲突规则上下文：一次冲突检查共享的输入与结果通道。
+import type { PeripheralUsage } from '@/model/peripherals'
 import type { ChipPin, Conflict, DeviceData, PeripheralState, PinAssignment, ProjectConfig } from '@/model/types'
 
 /** 单次冲突检查的共享上下文：规则只读输入、通过 push 追加结果，保证输出顺序与调用顺序一致。 */
 export interface ConflictContext {
+  usages: PeripheralUsage[]
   config: ProjectConfig
   data: DeviceData
   pins: PinAssignment[]

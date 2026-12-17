@@ -15,7 +15,7 @@ import type { ClockFrequencies, Conflict, DeviceData, ProjectConfig } from '@/mo
 import { computeClock, mergeClockConfig } from '@/model/clock'
 import { CH32_EMBASSY_TIME_DRIVER, resolveHalBackend } from '@/model/halBackend'
 import { derivePeripheralUsage } from './index'
-import { findPeripheralDescriptor, listPeripheralDescriptors, onChipParamConflicts } from './descriptor'
+import { findPeripheralDescriptor, listPeripheralDescriptors, peripheralParamConflicts } from './descriptor'
 import type { PeripheralDescriptor } from './descriptor'
 
 /** PWM 驱动标识（peripherals.json onChip.driver）。 */
@@ -121,7 +121,7 @@ export function pwmIssues(config: ProjectConfig, data: DeviceData): Conflict[] {
     if (!usage?.enabled) continue
 
     // 1. 参数合法性（ParamSpec 同源 + PWM 语义兜底）
-    const paramIssues = onChipParamConflicts(desc, usage.params)
+    const paramIssues = peripheralParamConflicts(desc, usage.params)
     out.push(...paramIssues)
     const flagged = new Set(paramIssues.map((c) => c.parameter))
     const semanticIssues = pwmSemanticParamIssues(desc, usage.params, flagged)
@@ -129,19 +129,13 @@ export function pwmIssues(config: ProjectConfig, data: DeviceData): Conflict[] {
     const paramsValid = semanticIssues.length === 0
       && !paramIssues.some((c) => c.parameter === 'frequencyHz' || c.parameter === 'dutyPercent')
 
-    // 2. 核心引脚真值：缺失 → 无法生成；remap 档必须给出该角色 → 引脚组合
+    // 2. 核心引脚与 remap 真值：缺失 → 无法生成；分组/锁定/实例选择冲突复用统一解析结果
     for (const role of desc.coreRoles) {
-      const signal = `${desc.id}_${role.toUpperCase()}`
-      const pinUse = usage.pins.find((p) => p.role === role)
-      if (!pinUse) {
+      if (!usage.pins.some((p) => p.role === role)) {
         out.push({ code: 'REMAP_UNDEFINED', level: 'error', message: `${desc.id} 已启用但缺 ${role.toUpperCase()} 引脚，无法生成初始化代码`, peripheral: desc.id })
-        continue
-      }
-      const row = desc.remaps.find((r) => r.remap === usage.remap)
-      if (!row || row.roles[role] !== pinUse.pin) {
-        out.push({ code: 'REMAP_MISMATCH', level: 'error', message: `${desc.id} remap=${usage.remap} 无 ${signal}@${pinUse.pin} 组合（外设 remap 表）`, pins: [pinUse.pin], peripheral: desc.id })
       }
     }
+    if (usage.remapProblems) out.push(...usage.remapProblems)
 
     // 3. 运行时占用：ch32-hal embassy 时基固定 TIM2（time-driver-tim2）
     if (embassy && ch32Backend && desc.id === CH32_EMBASSY_TIME_DRIVER) {
@@ -190,6 +184,8 @@ export function pwmReadouts(config: ProjectConfig, data: DeviceData, id: string)
   if (typeof freq !== 'number' || typeof dutyPercent !== 'number') return rows
   const regs = pwmRegisters(clockHz, freq, desc.timerBits ?? 16)
   if (regs === null || !Number.isFinite(dutyPercent) || dutyPercent < 0 || dutyPercent > 100) return rows
+  // 与预检/生成共用 remap 解析：引脚组合/锁定不合法时不编造频率读数
+  if (usage.remapProblems?.length) return rows
 
   const duty = pwmDutyCompare(dutyPercent, regs.maxDuty)
   const actualDuty = Number(((100 * duty) / regs.maxDuty).toFixed(4))

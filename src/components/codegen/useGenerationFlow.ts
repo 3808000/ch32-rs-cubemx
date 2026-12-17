@@ -111,7 +111,7 @@ export function useGenerationFlow() {
   )
 
   // 生成前检查：页内常驻面板（不再弹 CheckDialog）
-  const checkReport = computed(() => preflight(store.config, store.deviceData))
+  const checkReport = computed(() => preflight(store.config, store.deviceData, selection))
   const warnAcknowledged = ref(false)
 
   // 流程版本：工程/配置/策略/选项/目标任一变化即递增，使旧预览与旧异步操作失效

@@ -1,65 +1,17 @@
 // BLE 协议栈规则（M12，契约 D3/D7；M19.5 唯一栈 wchble + Trouble）：
 // 设备能力 / LSE 引脚 / 设备名长度 / MAC 格式 / 数据声明的角色与资源。
 // 纯函数：只在 features.ble 开启时输出；未启用时零冲突（数据驱动，不做芯片名分支）。
-// 注：BLE 不再强绑 embassy（wchble 生成用协作轮询）；HAL 后端阻塞由 legacy 生成器负责，
-// 本规则不重复拦截（历史 cube.json 缺 halBackend 按 legacy 解析，避免双重报错）。
-import { DEFAULT_BLE_CONFIG, type BleConfig } from '@/model/types/project'
+import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { defaultClock, matchPreset } from '@/model/clock'
+import { BLE_NAME_BUDGET, planBleAdvertising } from '@/model/ble/advertising'
+import { interruptIndex, irqKey } from '@/model/irq'
 import type { ConflictContext } from './context'
 
-/** 广播/扫描响应负载上限 31 字节（含 TLV 头），对齐 A2 模板（codegen/ch58x/ble.ts）。 */
-const BLE_PAYLOAD_MAX = 31
-/** 广播包 TLV 组成（按 A2 模板逐字）：flags 3 + manufacturer 5 + 名称 TLV 头 2 + power 3。 */
-const ADV_FLAGS = 3
-const ADV_MANUFACTURER = 5 // 0x04 + type + 0xD7 0x07 0x01
-const ADV_SERVICE_UUID = 4 // 0x03 + type + uuid16（仅 peripheral）
-const ADV_POWER = 3 // 0x02 + type + 0dBm（仅 broadcaster）
-const TLV_HEADER = 2
-/** 广播短名截断上限（模板 shortNameBytes 默认 8 字节，不切断 UTF-8 码点）。 */
-const SHORT_NAME_MAX_BYTES = 8
-const SCAN_RSP_POWER = 3
-/** GAP 设备名硬上限（GAP_DEVICE_NAME_LEN / 模板 BLE_NAME_MAX_BYTES）。 */
-const GAP_NAME_MAX = 248
-
-/** 广播包/扫描响应中设备名的有效字节预算（完整名在扫描响应：31 - TLV 头 - power；observer 不广播名字）。 */
-export const BLE_NAME_BUDGET: Record<BleConfig['role'], number> = {
-  peripheral: BLE_PAYLOAD_MAX - TLV_HEADER - SCAN_RSP_POWER, // 26
-  broadcaster: BLE_PAYLOAD_MAX - TLV_HEADER, // 29
-  observer: GAP_NAME_MAX, // 不占用广播包
-}
+// 保留 UI 既有导入接口（ProjectSettingsView/BleWorkspaceView）
+export { BLE_NAME_BUDGET }
 
 /** LSE 晶振引脚（CH58x 板级约定 X32KI/X32KO；HAL 无复用映射，契约核实事实）。 */
 const LSE_PINS = ['PA10', 'PA11'] as const
-
-/** UTF-8 字节数（设备名三处同步均按字节计长度）。 */
-function utf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).length
-}
-
-/** 广播短名的实际字节数（模板按 8 字节截断且不切断 UTF-8 码点）。 */
-function shortNameBytes(text: string, max = SHORT_NAME_MAX_BYTES): number {
-  let used = 0
-  for (const ch of text) {
-    const b = new TextEncoder().encode(ch).length
-    if (used + b > max) break
-    used += b
-  }
-  return used
-}
-
-/** 广播包总长（含 TLV 头；observer 不广播名字 → 0）。 */
-function advPayloadBytes(role: BleConfig['role'], shortBytes: number): number {
-  if (role === 'broadcaster') return ADV_FLAGS + ADV_MANUFACTURER + TLV_HEADER + shortBytes + ADV_POWER
-  if (role === 'peripheral') return ADV_FLAGS + ADV_MANUFACTURER + ADV_SERVICE_UUID + TLV_HEADER + shortBytes
-  return 0
-}
-
-/** 扫描响应总长（含 TLV 头；observer 不发扫描响应 → 0）。 */
-function scanRspPayloadBytes(role: BleConfig['role'], nameBytes: number): number {
-  if (role === 'broadcaster') return TLV_HEADER + nameBytes
-  if (role === 'peripheral') return TLV_HEADER + nameBytes + SCAN_RSP_POWER
-  return 0
-}
 
 /** 解析静态随机地址，返回 HCI 低字节在前的顺序。 */
 export function parseBleStaticAddress(mac: string | undefined): number[] | null {
@@ -106,9 +58,11 @@ export function runBleRules(ctx: ConflictContext): void {
       message: `${data.chip.chip} 的 BLE 后端不支持角色「${ble.role}」（可用：${cap.roles.join('、')}）`,
     })
   }
-  const disabledIrqs = (config.interrupts ?? [])
-    .filter((i) => cap.interrupts.includes(i.irq) && !i.enabled)
-    .map((i) => i.irq)
+  // 与导入/store/面板共用规范键与后者生效策略
+  const irqIndex = interruptIndex(config.interrupts, data.interrupts)
+  const disabledIrqs = cap.interrupts
+    .filter((name) => irqIndex.get(irqKey(name))?.enabled === false)
+    .map((name) => irqIndex.get(irqKey(name))?.irq ?? name)
   if (disabledIrqs.length > 0) {
     push({
       code: 'BLE_IRQ_DISABLED',
@@ -159,25 +113,10 @@ export function runBleRules(ctx: ConflictContext): void {
     })
   }
 
-  // ---- 设备名：GAP 名 ≤248 字节；扫描响应完整名 TLV / 广播包 ≤31 字节 ----
-  // 广播包短名按模板截断为 8 字节（buf 不会因长名溢出），完整名走扫描响应，
-  // 因此实际名称预算按角色不同：peripheral 26 / broadcaster 29 / observer 仅受 GAP 248 限制。
-  const nameBytes = utf8Bytes(ble.deviceName ?? '')
-  const advLen = advPayloadBytes(ble.role, shortNameBytes(ble.deviceName ?? ''))
-  const rspLen = scanRspPayloadBytes(ble.role, nameBytes)
-  const nameBudget = BLE_NAME_BUDGET[ble.role]
-  if (nameBytes > GAP_NAME_MAX) {
-    push({
-      code: 'BLE_NAME_TOO_LONG',
-      level: 'error',
-      message: `设备名 UTF-8 共 ${nameBytes} 字节，超过 GAP 名上限 ${GAP_NAME_MAX} 字节；请缩短设备名（${ble.role} 的广播/扫描响应名称上限 ${nameBudget} 字节）`,
-    })
-  } else if (advLen > BLE_PAYLOAD_MAX || rspLen > BLE_PAYLOAD_MAX) {
-    push({
-      code: 'BLE_NAME_TOO_LONG',
-      level: 'error',
-      message: `设备名 UTF-8 共 ${nameBytes} 字节，超过 ${ble.role} 的 ${BLE_PAYLOAD_MAX} 字节广播/扫描响应上限（广播包 ${advLen} 字节 · 扫描响应 ${rspLen} 字节；本角色名称上限 ${nameBudget} 字节，广播短名截断为 ${SHORT_NAME_MAX_BYTES} 字节）；请缩短设备名`,
-    })
+  // ---- 设备名：与 wchble 生成共用广播包规划与错误码（GAP 248；广播/扫描响应 31）----
+  const advertised = planBleAdvertising(ble)
+  if ('error' in advertised) {
+    push({ code: advertised.code, level: 'error', message: advertised.error })
   }
 
   // ---- 自定义 MAC 必须能用作静态随机地址 ----

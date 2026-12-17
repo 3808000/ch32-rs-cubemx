@@ -54,7 +54,7 @@ import {
 const props = withDefaults(defineProps<{ id: string; workspace?: boolean }>(), { workspace: false })
 
 const store = useProjectStore()
-const { requestOverwrite } = usePinOverwrite(store)
+const { requestPeripheral } = usePinOverwrite(store)
 
 // ---- 实例查找（数据驱动） ----
 const instance = computed<PeripheralDescriptor | null>(() =>
@@ -153,11 +153,8 @@ const pinsOpen = computed({
 })
 
 // ---- 动作 ----
-/**
- * 激活：按当前 remap 档 + mode 的核心角色自动分配 AF 引脚（对齐 MX2）；
- * 取消某引脚覆盖只跳过该引脚；旧 mode/旧 remap 遗留、本次不再需要的引脚会被释放。
- */
-async function activate(modeId?: string): Promise<void> {
+/** 激活与切换档位共用同一份计划。所有覆盖和释放都确认后才提交。 */
+async function activate(modeId?: string, remap?: number): Promise<void> {
   const inst = instance.value
   const u = usage.value
   if (!inst || !u) return
@@ -175,51 +172,22 @@ async function activate(modeId?: string): Promise<void> {
     return
   }
 
-  // 当前推导 remap 档优先；数据缺档时回退实例第一档
-  const target = inst.remaps.find((r) => r.remap === u.remap) ?? inst.remaps[0]
+  const target = inst.remaps.find(r => r.remap === (remap ?? u.remap)) ?? inst.remaps[0]
   const roleKeys = rolesForMode(nextMode, inst.coreRoles)
   const targets = planActivationPins(inst.kind, inst.id, target.roles, roleKeys)
-  const targetPins = new Set(targets.map((t) => t.pin))
-  // 只清理「本 mode 会管理」的核心角色遗留引脚；CTS/RTS/CK/NSS 等可选引脚不在此列
+  const targetPins = new Set(targets.map(t => t.pin))
+  // CTS/RTS/CK/NSS 等可选引脚由用户管理。
   const managedRoles = new Set([...inst.coreRoles, ...roleKeys])
-  const unassigned: string[] = []
-  for (const t of targets) {
-    const ok = await requestOverwrite(
-      t.pin,
-      () => store.setPinAssignment(t.pin, 'AF', { function: t.signal, remap: target.remap }),
-      `启用 ${inst.id} 并分配 ${t.signal}（remap ${target.remap}）`,
-    )
-    // 用户取消仅跳过当前引脚，不回滚其它已分配引脚
-    if (!ok) unassigned.push(t.pin)
-  }
-  // 释放该外设遗留但当前 mode/remap 不再使用的核心引脚（例如切换 mode 后残留的 RX）
-  for (const p of u.pins) {
-    if (targetPins.has(p.pin) || !managedRoles.has(p.role)) continue
-    await requestOverwrite(p.pin, () => store.clearPin(p.pin), `启用 ${inst.id} 时释放不再使用的引脚`)
-  }
-  store.setPeripheral(inst.id, { enabled: true, params, remap: target.remap })
-  if (unassigned.length) {
-    store.notify(`${inst.id} 已启用，但 ${unassigned.join('、')} 的覆盖被取消，对应引脚未分配`, 'warning')
-  }
+  const release = u.pins.filter(p => !targetPins.has(p.pin) && managedRoles.has(p.role)).map(p => p.pin)
+  await requestPeripheral(inst.id, { enabled: true, params, remap: target.remap }, targets, release)
 }
 
-/**
- * 停用。releasePins=true 时释放该外设占用的引脚。
- * confirmEachPin=false 用于工作区：调用方已弹「停用并释放引脚」确认框，避免逐引脚重复确认。
- */
+/** 工作区已整组确认停用时无需逐个重复询问。 */
 async function deactivate(releasePins = true, confirmEachPin = true): Promise<void> {
   const u = usage.value
   if (!u) return
-  const pinList = [...u.pins]
-  store.setPeripheralEnabled(props.id, false)
-  if (!releasePins) return
-  for (const p of pinList) {
-    if (confirmEachPin) {
-      await requestOverwrite(p.pin, () => store.clearPin(p.pin), '停用外设并释放引脚')
-    } else {
-      store.clearPin(p.pin)
-    }
-  }
+  const state = { ...store.peripherals[u.id], enabled: false, params: store.peripherals[u.id]?.params ?? {} }
+  await requestPeripheral(u.id, state, [], releasePins ? u.pins.map(p => p.pin) : [], confirmEachPin)
 }
 
 /** 卡片头 Activate/Deactivate 链接（workspace 模式由页头对话框调用 activate/deactivate）。 */
@@ -241,31 +209,8 @@ function setParam(key: string, value: string | number | boolean) {
   })
 }
 
-/** 切换 remap 档：核心角色引脚重分配为 AF（覆盖确认），旧档不再使用的引脚清除。 */
-async function switchRemap(target: number) {
-  const inst = instance.value
-  const u = usage.value
-  if (!inst || !u) return
-  const entry = inst.remaps.find((r) => r.remap === target)
-  if (!entry) return
-  const core = modeRoleKeys.value
-  const targets = core.filter((role) => entry.roles[role]).map((role) => ({ role, pin: entry.roles[role] }))
-  const newPinSet = new Set(targets.map((t) => t.pin))
-  const oldPins = u.pins.filter((p) => core.includes(p.role) && !newPinSet.has(p.pin)).map((p) => p.pin)
-
-  for (const t of targets) {
-    const signal = `${inst.id}_${t.role.toUpperCase()}`
-    const ok = await requestOverwrite(
-      t.pin,
-      () => store.setPinAssignment(t.pin, 'AF', { function: signal, remap: target }),
-      `重分配为 ${signal}（remap ${target}）`,
-    )
-    if (!ok) return // 用户取消则中止切换
-  }
-  for (const p of oldPins) {
-    await requestOverwrite(p, () => store.clearPin(p), '切换 remap')
-  }
-  store.setPeripheral(inst.id, { enabled: true, params: { ...u.params }, remap: target })
+function switchRemap(target: number) {
+  if (instance.value?.remaps.some(row => row.remap === target)) return activate(undefined, target)
 }
 
 defineExpose({ activate, deactivate, setActive })

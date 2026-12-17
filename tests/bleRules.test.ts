@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { BleConfig, Conflict, PinAssignment, ProjectConfig, PeripheralState } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { checkConflicts } from '@/model/conflicts'
+import { BLE_NAME_BUDGET } from '@/model/conflicts/rules/bleRules'
 import { getDeviceData } from '@/model/device'
 import { defaultClock, presetToConfig } from '@/model/clock'
 
@@ -143,21 +144,31 @@ describe('BLE_LSE_PIN_IN_USE', () => {
 })
 
 describe('BLE_NAME_TOO_LONG', () => {
-  it('peripheral 边界：26 字节（扫描响应恰好 31）→ 无错误', () => {
-    const name = 'A'.repeat(26)
-    const out = checkConflicts(makeConfig({ bleConfig: ble({ deviceName: name }) }), data)
-    expect(byCode(out, 'BLE_NAME_TOO_LONG')).toHaveLength(0)
+  it('名称预算接口保留：peripheral/broadcaster 29，observer 248', () => {
+    expect(BLE_NAME_BUDGET.peripheral).toBe(29)
+    expect(BLE_NAME_BUDGET.broadcaster).toBe(29)
+    expect(BLE_NAME_BUDGET.observer).toBe(248)
   })
 
-  it('peripheral 边界：27 字节（扫描响应 32）→ error，提示 31/26 字节', () => {
-    const name = 'A'.repeat(27)
+  it('peripheral 边界：27/29 字节（扫描响应 ≤31）→ 无错误', () => {
+    for (const size of [27, 29]) {
+      const out = checkConflicts(
+        makeConfig({ bleConfig: ble({ deviceName: 'A'.repeat(size) }) }),
+        data,
+      )
+      expect(byCode(out, 'BLE_NAME_TOO_LONG')).toHaveLength(0)
+    }
+  })
+
+  it('peripheral 边界：30 字节（扫描响应 32）→ error，提示 31/29 字节', () => {
+    const name = 'A'.repeat(30)
     const out = checkConflicts(makeConfig({ bleConfig: ble({ deviceName: name }) }), data)
     const c = byCode(out, 'BLE_NAME_TOO_LONG')
     expect(c).toHaveLength(1)
     expect(c[0].level).toBe('error')
-    expect(c[0].message).toContain('27 字节')
+    expect(c[0].message).toContain('30 字节')
     expect(c[0].message).toContain('31')
-    expect(c[0].message).toContain('26')
+    expect(c[0].message).toContain('29')
   })
 
   it('broadcaster 边界：29 字节无错误 / 30 字节 error（上限 29）', () => {
@@ -176,19 +187,37 @@ describe('BLE_NAME_TOO_LONG', () => {
     expect(c[0].message).toContain('29')
   })
 
-  it('observer：不广播名字，200 字节（<248）→ 无错误', () => {
-    const out = checkConflicts(
-      makeConfig({ bleConfig: ble({ role: 'observer', deviceName: 'A'.repeat(200) }) }),
+  it('observer：不广播名字，248 字节（GAP 上限）→ 无错误；249 字节 → error', () => {
+    const ok = checkConflicts(
+      makeConfig({ bleConfig: ble({ role: 'observer', deviceName: 'A'.repeat(248) }) }),
       data,
     )
-    expect(byCode(out, 'BLE_NAME_TOO_LONG')).toHaveLength(0)
+    expect(byCode(ok, 'BLE_NAME_TOO_LONG')).toHaveLength(0)
+
+    const bad = checkConflicts(
+      makeConfig({ bleConfig: ble({ role: 'observer', deviceName: 'A'.repeat(249) }) }),
+      data,
+    )
+    const c = byCode(bad, 'BLE_NAME_TOO_LONG')
+    expect(c).toHaveLength(1)
+    expect(c[0].message).toContain('249 字节')
+    expect(c[0].message).toContain('248')
   })
 
-  it('多字节：9 个汉字 = 27 UTF-8 字节 → error（按字节而非字符计数）', () => {
-    const out = checkConflicts(makeConfig({ bleConfig: ble({ deviceName: '蓝牙设备名称啊测试' }) }), data)
-    const c = byCode(out, 'BLE_NAME_TOO_LONG')
+  it('多字节 UTF-8：9 个汉字 = 27 字节无错误；10 个汉字 = 30 字节 error', () => {
+    const ok = checkConflicts(
+      makeConfig({ bleConfig: ble({ deviceName: '蓝牙设备名称啊测试' }) }),
+      data,
+    )
+    expect(byCode(ok, 'BLE_NAME_TOO_LONG')).toHaveLength(0)
+
+    const bad = checkConflicts(
+      makeConfig({ bleConfig: ble({ deviceName: '蓝牙设备名称啊测试汉' }) }),
+      data,
+    )
+    const c = byCode(bad, 'BLE_NAME_TOO_LONG')
     expect(c).toHaveLength(1)
-    expect(c[0].message).toContain('27 字节')
+    expect(c[0].message).toContain('30 字节')
   })
 
   it('GAP 上限：249 字节 → error，提示 248 字节上限', () => {

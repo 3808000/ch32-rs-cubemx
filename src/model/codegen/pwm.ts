@@ -12,7 +12,6 @@ import { enabledUsage } from '@/model/peripherals'
 import { findPeripheralDescriptor } from '@/model/peripherals/descriptor'
 import type { PeripheralDescriptor } from '@/model/peripherals/descriptor'
 import { PWM_DRIVER, fmtFreqHz, pwmDutyCompare, pwmRegisters, pwmTimerClockHz } from '@/model/peripherals/pwm'
-import { remapValuesFor } from '@/model/device'
 import { CH32_EMBASSY_TIME_DRIVER, resolveHalBackend } from '@/model/halBackend'
 import type { PeriModule } from './derive'
 import type { PeripheralCodegenPlugin } from './peripheralPlugins'
@@ -67,11 +66,11 @@ function pwmInstanceOf(
   if (roles.length === 0 || roles.some((r) => !CHANNEL_OF_ROLE[r])) return null
   if (new Set(roles).size !== roles.length) return null
 
-  const remap = usage.remap ?? 0
-  const row = desc.remaps.find((r) => r.remap === remap)
-  if (!row) return null
   // per_pin_af（H4）构造无 REMAP const 泛型（cfg(not(afio_h4))），与 usart 同一处理
   const perPinAf = data.chip.remapModel === 'per_pin_af'
+  // 与预检/读数共用统一 remap 解析：空交集/锁定/实例选择冲突时不产出假 HAL
+  if (usage.remapProblems?.length || usage.remap === null) return null
+  const remap = usage.remap
 
   const freq = Number(usage.params.frequencyHz)
   const dutyPercent = Number(usage.params.dutyPercent)
@@ -87,13 +86,7 @@ function pwmInstanceOf(
   for (const role of roles) {
     const ch = CHANNEL_OF_ROLE[role]
     const pin = usage.pins.find((p) => p.role === role)?.pin
-    if (!pin || row.roles[role] !== pin) return null
-    const signal = `${desc.id}_${role.toUpperCase()}`
-    // remap.json 真值：该引脚承载该信号的档位必须包含当前 remap
-    if (!remapValuesFor(data, pin, signal).includes(remap)) return null
-    // 用户锁定的引脚 remap 与实例档位一致
-    const locked = (config.pins ?? []).find((a) => a.pin === pin)?.remap
-    if (locked !== undefined && locked !== remap) return null
+    if (!pin) return null
     channels.push({
       ident: ch.ident,
       variant: ch.variant,

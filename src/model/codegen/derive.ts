@@ -1,10 +1,11 @@
 // 生成上下文派生：从 config + data 归并出引脚分类、外设使用与聚合结构。
 // 契约：只做纯计算，不渲染模板、不写文件。
 import type { Conflict, DeviceData, DmaRequest, GeneratedFile, PinAssignment, ProjectConfig } from '@/model/types'
-import { labelToIdent } from '@/model/conflicts'
+import { irqKey } from '@/model/irq'
+import { pinFieldIdents } from '@/model/naming'
 import type { PeripheralUsage } from '@/model/peripherals'
 import { enabledUsage, usesPeripheralDma } from '@/model/peripherals'
-import { identWithPrefix, pinIdent, pullVariant } from './util'
+import { pinIdent, pullVariant } from './util'
 import type { GeneratedPeripheralField, PeripheralIrqBinding } from './peripheralPlugins'
 
 // mod.rs 聚合信息（与插件贡献的字段/IRQ 形状联名，出参语义不变）
@@ -74,7 +75,7 @@ export function asyncGenerationErrors(usages: PeripheralUsage[], embassy: boolea
       }
     }
     // 中断绑定所需的 IRQ 必须在芯片向量表内（USART 单中断；I2C 双中断 EV/ER）
-    const irqExists = (name: string) => data.interrupts.irqs.some((i) => i.name === name)
+    const irqExists = (name: string) => data.interrupts.irqs.some((i) => irqKey(i.name) === irqKey(name))
     for (const u of enabledUsage(usages, 'usart')) {
       if (!irqExists(u.id)) {
         out.push({ code: 'REMAP_UNDEFINED', level: 'error', message: `中断表缺少 ${u.id} 中断，无法生成异步 USART 初始化代码`, peripheral: u.id })
@@ -299,16 +300,20 @@ export function extiItems(config: ProjectConfig, data: DeviceData) {
     pinParam: string
     chParam: string
   }[] = []
-  for (const a of (config.pins ?? []).filter(validPinFilter(data))) {
-    if (!a.params?.exti?.enabled) continue
+  const extiPins = (config.pins ?? [])
+    .filter(validPinFilter(data))
+    .filter((a) => a.params?.exti?.enabled)
     // 用户保留引脚不做任何电气配置（冲突规则已阻止导出，此处纵深防御）
-    if (a.mode === 'RESERVED') continue
+    .filter((a) => a.mode !== 'RESERVED')
+  const idents = pinFieldIdents(config, extiPins)
+  for (const [index, a] of extiPins.entries()) {
     const entry = data.exti.entries.find((e) => e.pin === a.pin)
     if (!entry) continue // 缺通道已由冲突检查拦截，到不了这里
-    const base = a.label ? labelToIdent(a.label) : pinIdent(a.pin)
-    const edge = a.params.exti.edge
+    const exti = a.params?.exti
+    if (!exti?.enabled) continue
+    const edge = exti.edge
     items.push({
-      ident: identWithPrefix(config, base),
+      ident: idents[index]!,
       pin: a.pin,
       channel: entry.channel,
       edge,

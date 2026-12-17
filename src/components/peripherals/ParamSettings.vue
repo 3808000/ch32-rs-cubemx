@@ -42,16 +42,16 @@ const controlId = (key: string) => `peri-param-${props.idPrefix ?? 'peripheral'}
           <el-select
             v-if="spec.kind === 'select'"
             :id="controlId(key)"
-            :model-value="String(params[key])"
+            :model-value="params[key]"
             :aria-label="spec.label ?? key"
             :aria-invalid="!!fieldErrors[key]"
             :aria-describedby="fieldErrors[key] ? `${controlId(key)}-error` : undefined"
             size="small"
             class="pc-control"
             :disabled="disabled"
-            @change="(v: string) => emit('change', key, v)"
+            @change="(v: string | number) => emit('change', key, v)"
           >
-            <el-option v-for="o in spec.options ?? []" :key="String(o)" :label="String(o)" :value="String(o)" />
+            <el-option v-for="o in spec.options ?? []" :key="String(o)" :label="String(o)" :value="o" />
           </el-select>
           <el-input-number
             v-else-if="spec.kind === 'number'"

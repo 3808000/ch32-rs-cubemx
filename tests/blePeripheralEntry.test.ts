@@ -76,6 +76,21 @@ describe('BLE 资源冲突', () => {
     expect(c[0].message).toContain('BLEL')
   })
 
+  it('BLE 中断大小写重复项按规范键后者生效：后禁用 → BLE_IRQ_DISABLED', () => {
+    const out = checkConflicts(
+      config({
+        interrupts: [
+          { irq: 'BLEL', enabled: true, priority: 0 },
+          { irq: 'blel', enabled: false, priority: 0 },
+        ],
+      }),
+      ch582,
+    )
+    const c = out.filter((x) => x.code === 'BLE_IRQ_DISABLED')
+    expect(c).toHaveLength(1)
+    expect(c[0].message).toContain('BLEL')
+  })
+
   it('BLE 中断保持启用 → 无 BLE_IRQ_DISABLED', () => {
     const out = checkConflicts(
       config({ interrupts: [{ irq: 'BLEL', enabled: true, priority: 0 }] }),

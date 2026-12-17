@@ -2,29 +2,25 @@
 // 1) IRQ 名不在芯片中断表 → error（导出会被阻止）；
 // 2) 多条启用中断使用相同优先级 → warning（同优先级之间不能互相抢占）；
 // 3) embassy 异步外设所需 IRQ 未显式启用 → warning（驱动会自行使能，但不会设置优先级）。
-import { categoryOfPeripheral } from '@/model/device'
+import { irqKey, normalizeInterrupts } from '@/model/irq'
 import type { Conflict } from '@/model/types'
 import type { ConflictContext } from './context'
 
-/**
- * 中断规则新增的冲突代码。ConflictCode 是共享闭合联合，本域不修改共享类型文件
- * （并行子代理分域约束）；运行时 code 仍是字符串，UI/报告按字符串展示不受影响。
- */
 type IrqConflictCode = 'IRQ_UNKNOWN' | 'IRQ_PRIORITY_DUPLICATE' | 'IRQ_EMBASSY_NOT_ENABLED'
 
 function pushIrq(ctx: ConflictContext, code: IrqConflictCode, level: Conflict['level'], message: string, peripheral?: string): void {
-  ctx.push({ code: code as Conflict['code'], level, message, peripheral })
+  ctx.push({ code, level, message, peripheral })
 }
 
 export function runInterruptRules(ctx: ConflictContext): void {
-  const { config, data, peripherals } = ctx
-  const entries = config.interrupts ?? []
-  // 按大小写不敏感匹配：PAC 枚举全大写，而数据层个别芯片（H417）保留 WakeUP/Alarm 写法
-  const known = new Set(data.interrupts.irqs.map((i) => i.name.toUpperCase()))
+  const { config, data, usages } = ctx
+  // 按规范键大小写不敏感匹配并统一去重（后者生效，显示名保留设备表原名）
+  const entries = normalizeInterrupts(config.interrupts, data.interrupts)
+  const known = new Set(data.interrupts.irqs.map((i) => irqKey(i.name)))
 
   // ---- 1. 未知 IRQ ----
   for (const e of entries) {
-    if (typeof e.irq !== 'string' || !known.has(e.irq.toUpperCase())) {
+    if (!known.has(irqKey(e.irq))) {
       pushIrq(
         ctx,
         'IRQ_UNKNOWN',
@@ -37,7 +33,7 @@ export function runInterruptRules(ctx: ConflictContext): void {
   // ---- 2. 启用中断的优先级重复 ----
   const byPriority = new Map<number, string[]>()
   for (const e of entries) {
-    if (!e.enabled || typeof e.irq !== 'string' || !known.has(e.irq.toUpperCase())) continue
+    if (!e.enabled || !known.has(irqKey(e.irq))) continue
     if (typeof e.priority !== 'number' || !Number.isFinite(e.priority)) continue
     const names = byPriority.get(e.priority) ?? []
     names.push(e.irq)
@@ -57,15 +53,10 @@ export function runInterruptRules(ctx: ConflictContext): void {
   // ---- 3. embassy 异步外设所需的 IRQ 未启用 ----
   // 与 derive.ts 的 embassy 生成期检查保持一致：USART 单中断、I2C 的 EV/ER 双中断。
   if (config.features?.embassy) {
-    const enabled = new Set(
-      entries
-        .filter((e) => e.enabled && typeof e.irq === 'string')
-        .map((e) => e.irq.toUpperCase()),
-    )
+    const enabled = new Set(entries.filter((e) => e.enabled).map((e) => irqKey(e.irq)))
     const required = new Map<string, string>() // IRQ 名 → 外设 id
-    for (const [id, state] of Object.entries(peripherals)) {
-      if (!state.enabled) continue
-      const cat = categoryOfPeripheral(id)
+    for (const { id, enabled, category: cat } of usages) {
+      if (!enabled) continue
       if (cat === 'usart') required.set(id, id)
       else if (cat === 'i2c') {
         required.set(`${id}_EV`, id)
@@ -74,7 +65,7 @@ export function runInterruptRules(ctx: ConflictContext): void {
     }
     for (const [irq, peripheral] of required) {
       // 缺少该 IRQ 由异步生成校验拦截
-      if (!known.has(irq.toUpperCase()) || enabled.has(irq.toUpperCase())) continue
+      if (!known.has(irqKey(irq)) || enabled.has(irqKey(irq))) continue
       pushIrq(
         ctx,
         'IRQ_EMBASSY_NOT_ENABLED',

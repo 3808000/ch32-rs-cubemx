@@ -3,6 +3,7 @@
 //   unsafe fn enable(self)；fn set_priority(self, prio: Priority)；
 //   Priority 由 qingke::interrupt 重导出，变体 P0..P15。
 import type { DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
+import { clampIrqPriority, irqKey, normalizeInterrupts } from '@/model/irq'
 import { render } from './render'
 import { IRQ_TPL } from './templates/irqRs'
 
@@ -15,32 +16,27 @@ export interface IrqItem {
   priority: number
 }
 
-/** 优先级夹取到 PFIC 支持的 0..15；非整数取整，非法值回落 P0。 */
-export function clampIrqPriority(priority: number): number {
-  if (!Number.isFinite(priority)) return 0
-  return Math.max(0, Math.min(15, Math.trunc(priority)))
-}
+export { clampIrqPriority }
 
 /**
  * 解析出应写入 irq.rs 的中断项：
  * - 只保留 enabled=true；
  * - 只保留 data.interrupts.irqs 中存在的 IRQ（目标芯片向量表）；
+ * - 重复项按规范键后者生效（与 store/面板一致）；
  * - PAC 枚举名取数据层 IRQ 名的大写形式。已逐芯片核对 ch32-metapac 的 Interrupt 枚举：
  *   V003/V203 的 JSON 名本身全大写；H417 的 WakeUP/Alarm 等在 PAC 中为全大写
  *   （USBPDWakeUP → USBPDWAKEUP、RTCAlarm → RTCALARM），且 IRQ 编号一致。
  * 按 IRQ 号排序，保证重新导出逐字节稳定。
  */
 export function enabledIrqs(config: ProjectConfig, data: DeviceData): IrqItem[] {
-  const table = new Map(data.interrupts.irqs.map((i) => [i.name.toUpperCase(), i]))
+  const table = new Map(data.interrupts.irqs.map((i) => [irqKey(i.name), i]))
   const out: IrqItem[] = []
-  const seen = new Set<string>()
-  for (const cfg of config.interrupts ?? []) {
-    if (!cfg || cfg.enabled !== true || typeof cfg.irq !== 'string') continue
-    const key = cfg.irq.toUpperCase()
-    if (seen.has(key)) continue
+  // 与导入/store/规则共用规范键与 last-wins 去重策略
+  for (const cfg of normalizeInterrupts(config.interrupts, data.interrupts)) {
+    if (cfg.enabled !== true) continue
+    const key = irqKey(cfg.irq)
     const entry = table.get(key)
     if (!entry) continue
-    seen.add(key)
     out.push({
       irq: entry.name,
       pac: key,

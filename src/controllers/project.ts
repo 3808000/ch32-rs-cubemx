@@ -16,6 +16,7 @@ import type {
 } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
 import { getDeviceData } from '@/model/device'
+import { clampIrqPriority, irqDisplayName, irqKey, normalizeInterrupts } from '@/model/irq'
 import { resolveHalBackend } from '@/model/halBackend'
 import { mergeClockConfig, presetToConfig } from '@/model/clock'
 import { checkConflicts } from '@/model/conflicts'
@@ -49,8 +50,10 @@ function blankProject(chip: string, name: string): ProjectConfig {
 export type ViewId = 'home' | 'pinout' | 'clock' | 'peripherals' | 'project-settings'
 
 interface PinOverwriteEntry {
-  pin: string
-  previous: PinAssignment | undefined
+  pins: string[]
+  previous: { index: number; assignment: PinAssignment }[]
+  memberships: { group: string; pin: string; index: number }[]
+  peripheral?: { id: string; previous?: PeripheralState }
 }
 
 interface ProjectState {
@@ -274,27 +277,44 @@ export const useProjectStore = defineStore('project', {
       this.markDirty()
     },
 
-    /** 覆盖确认由调用方完成。执行成功后记录当前工程的撤回快照。 */
-    applyPinOverwrite(pin: string, apply: () => void) {
-      const existing = this.assignmentOf(pin)
-      const previous = existing ? JSON.parse(JSON.stringify(existing)) as PinAssignment : undefined
+    /** 只记录受影响的引脚及分组位置。切换档位时连同实例配置一起撤回。 */
+    applyPinOverwrite(pin: string | string[], apply: () => void, peripheralId?: string) {
+      const pins = Array.isArray(pin) ? pin : [pin]
+      const entry: PinOverwriteEntry = {
+        pins,
+        previous: this.assignments.flatMap((assignment, index) =>
+          pins.includes(assignment.pin) ? [{ assignment, index }] : []),
+        memberships: this.groups.flatMap(group => group.pins.flatMap((pin, index) =>
+          pins.includes(pin) ? [{ group: group.name, pin, index }] : [])),
+        peripheral: peripheralId ? { id: peripheralId, previous: this.peripherals[peripheralId] } : undefined,
+      }
+      const snapshot = JSON.parse(JSON.stringify(entry)) as PinOverwriteEntry
       apply()
-      this.pinOverwriteHistory.push({ pin, previous })
+      this.pinOverwriteHistory.push(snapshot)
       if (this.pinOverwriteHistory.length > 100) this.pinOverwriteHistory.shift()
     },
 
     undoPinOverwrite(): string | null {
       const entry = this.pinOverwriteHistory.pop()
       if (!entry) return null
-      if (entry.previous) {
-        const index = this.assignments.findIndex((assignment) => assignment.pin === entry.pin)
-        if (index >= 0) this.assignments.splice(index, 1, entry.previous)
-        else this.assignments.push(entry.previous)
-        this.markDirty()
-      } else {
-        this.clearPin(entry.pin)
+      const keep = (pin: string) => !entry.pins.includes(pin)
+      const assignments = this.assignments.filter(a => keep(a.pin))
+      for (const { index, assignment } of entry.previous) assignments.splice(index, 0, assignment)
+      this.assignments = assignments
+      for (const group of this.groups) {
+        const pins = group.pins.filter(keep)
+        for (const m of entry.memberships) {
+          if (m.group === group.name) pins.splice(m.index, 0, m.pin)
+        }
+        group.pins = pins
       }
-      return entry.pin
+      if (entry.peripheral) {
+        const { id, previous } = entry.peripheral
+        if (previous) this.peripherals[id] = previous
+        else delete this.peripherals[id]
+      }
+      this.markDirty()
+      return entry.pins.join('、')
     },
 
     resetPinout() {
@@ -343,23 +363,29 @@ export const useProjectStore = defineStore('project', {
       this.markDirty()
     },
 
-    /** 设置/更新一条中断配置（M3 NVIC）。priority 夹取 0..15。 */
+    /** 设置/更新一条中断配置（M3 NVIC）。按规范键匹配，priority 夹取 0..15。 */
     setInterrupt(irq: string, cfg: Partial<Omit<InterruptConfig, 'irq'>>) {
-      const i = this.interrupts.findIndex((x) => x.irq === irq)
-      const priority = Math.max(0, Math.min(15, cfg.priority ?? (i >= 0 ? this.interrupts[i].priority : 0)))
+      const table = this.deviceData.interrupts
+      const list = normalizeInterrupts(this.interrupts, table)
+      const key = irqKey(irq)
+      const i = list.findIndex((x) => irqKey(x.irq) === key)
+      const prev = i >= 0 ? list[i] : undefined
+      const priority = clampIrqPriority(cfg.priority ?? prev?.priority ?? 0)
       const next: InterruptConfig = {
-        irq,
-        enabled: cfg.enabled ?? (i >= 0 ? this.interrupts[i].enabled : true),
+        irq: irqDisplayName(irq, table),
+        enabled: cfg.enabled ?? prev?.enabled ?? true,
         priority,
       }
-      if (i >= 0) this.interrupts[i] = next
-      else this.interrupts.push(next)
+      if (i >= 0) list[i] = next
+      else list.push(next)
+      this.interrupts = list
       this.markDirty()
     },
 
     removeInterrupt(irq: string) {
-      const i = this.interrupts.findIndex((x) => x.irq === irq)
-      if (i >= 0) this.interrupts.splice(i, 1)
+      const key = irqKey(irq)
+      this.interrupts = normalizeInterrupts(this.interrupts, this.deviceData.interrupts)
+        .filter((x) => irqKey(x.irq) !== key)
       this.markDirty()
     },
 
@@ -534,7 +560,10 @@ export const useProjectStore = defineStore('project', {
       this.prefix = cfg.naming?.prefix ?? ''
       this.clock = cfg.clock ?? null
       this.peripherals = cfg.peripherals ?? {}
-      this.interrupts = Array.isArray(cfg.interrupts) ? cfg.interrupts : []
+      this.interrupts = normalizeInterrupts(
+        Array.isArray(cfg.interrupts) ? cfg.interrupts : [],
+        this.deviceData.interrupts,
+      )
       this.dma = Array.isArray(cfg.dma) ? cfg.dma : []
       this.conflictPolicy = cfg.conflictPolicy ?? { mode: 'safe' }
       this.features = { embassy: false, debugPrint: true, ble: false, ...(cfg.features ?? {}) }
@@ -587,7 +616,7 @@ export const useProjectStore = defineStore('project', {
     },
 
     restore(): boolean {
-      const source = restoreProject()
+      const source = restoreProject(message => this.notify(`恢复工程失败：${message}`, 'error'))
       if (!source) return false
       this.openConfig(source.config, source.file)
       return true

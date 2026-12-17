@@ -118,10 +118,7 @@ describe('CH32V203 片内独立看门狗', () => {
       ...config,
       peripherals: { ...config.peripherals, IWDG: { enabled: true, params: { timeoutUs: null } } },
     }))
-    if ('error' in parsed) throw new Error(parsed.error)
-    expect(generateProject(parsed.config, data).errors).toContainEqual(expect.objectContaining({
-      code: 'PERIPHERAL_PARAM_INVALID', peripheral: 'IWDG', parameter: 'timeoutUs',
-    }))
+    expect(parsed).toEqual({ error: expect.stringContaining('peripherals.IWDG.params.timeoutUs') })
     expect(generateProject(config, data).errors).toEqual([])
   })
 
@@ -139,6 +136,12 @@ describe('CH32V203 片内独立看门狗', () => {
     }
     const next = generateProject(disabled, data, { readme: false })
     expect(next.errors).toEqual([])
+    const reopened = parseProjectFile(next.files.find(f => f.path === 'cube.json')!.content)
+    if ('error' in reopened) throw new Error(reopened.error)
+    reopened.config.peripherals!.IWDG.enabled = true
+    expect(preflight(reopened.config, data).errors).toContainEqual(expect.objectContaining({
+      code: 'PERIPHERAL_PARAM_INVALID', message: expect.stringContaining('peripherals.IWDG.params.timeoutUs'),
+    }))
     expect(next.files.some(({ path }) => path === modulePath)).toBe(false)
 
     const manifest = await buildManifest(planEntries(first.files), config, { name: 'cubemx', version: '0.1.0' })

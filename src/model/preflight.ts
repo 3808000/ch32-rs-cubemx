@@ -1,8 +1,7 @@
-// 生成前检查（M3.7）：复用 checkConflicts + validateClock，把问题统一分级并附带可定位目标。
-// target 是视图无关的描述（view/peripheral/pin/node），由 CheckDialog 负责转成 store 导航。
-import { defaultClock, validateClock } from '@/model/clock'
-import { checkConflicts } from '@/model/conflicts'
-import type { Conflict, DeviceData, ProjectConfig } from '@/model/types'
+// 生成前检查（M3.7 / M21.2）：消费与 generateProject 共享的生成前诊断/计划，分级并附带可定位目标。
+// target 是视图无关的描述（view/peripheral/pin/node），由页面内面板负责转成 store 导航。
+import type { CodegenSelection, Conflict, DeviceData, ProjectConfig } from '@/model/types'
+import { prepareGenerationPlan } from '@/model/codegen/generationPlan'
 
 /** 可定位视图（与 controllers/project 的 ViewId 对齐；model 层不直接依赖 controllers）。 */
 export type PreflightView = 'pinout' | 'clock' | 'peripherals' | 'project-settings'
@@ -33,12 +32,13 @@ export interface PreflightReport {
 
 /** 冲突 → 定位目标：时钟规则定位 Clock，外设规则定位 Peripherals，引脚规则定位 Pinout。 */
 function conflictTarget(c: Conflict): PreflightTarget {
-  if (c.code === 'PERIPHERAL_CLOCK_INVALID' || c.code === 'CLOCK_PRESET_UNAVAILABLE' || c.code === 'CLOCK_DISPLAY_ONLY_SOURCE')
-    return { view: 'clock' }
-  if (c.code === 'TARGET_FEATURE_UNSUPPORTED' || c.code === 'SRAM_BUDGET_EXCEEDED') return { view: 'project-settings' }
   if (c.peripheral) {
     return { view: 'peripherals', peripheral: c.peripheral, ...(c.pins?.[0] ? { pin: c.pins[0] } : {}) }
   }
+  if (c.code === 'PERIPHERAL_CLOCK_INVALID' || c.code === 'CLOCK_PRESET_UNAVAILABLE' || c.code === 'CLOCK_DISPLAY_ONLY_SOURCE')
+    return { view: 'clock' }
+  if (c.code === 'TARGET_FEATURE_UNSUPPORTED' || c.code === 'SRAM_BUDGET_EXCEEDED' || c.code === 'PROJECT_CONFIG_INVALID')
+    return { view: 'project-settings' }
   if (c.code === 'BLE_SYSCLK_UNSUPPORTED') return { view: 'clock', node: 'SYSCLK' }
   if (c.pins?.[0]) return { view: 'pinout', pin: c.pins[0] }
   // DMA 通道冲突无引脚/外设上下文，打开 Peripherals（NVIC/DMA 面板所在视图）
@@ -48,23 +48,25 @@ function conflictTarget(c: Conflict): PreflightTarget {
 
 /**
  * 生成前检查：返回 errors / warnings 分级列表。
- * - 引脚/外设/DMA/芯片规则来自 checkConflicts；
- * - 时钟合法性直接调用 validateClock 逐节点重建，避免与 checkConflicts 的时钟错误重复，
- *   同时获得 node 定位与 warning 级问题（如 ADC 超建议上限）。
+ * 与 generateProject 共用 prepareGenerationPlan：同源后端/解锁/缺引脚/clock/DMA/BLE/插件诊断；
+ * 不渲染工程文件，仅将共享诊断映射为可定位目标并保留时钟节点与后端特性警告。
  */
-export function preflight(config: ProjectConfig, data: DeviceData): PreflightReport {
+export function preflight(
+  config: ProjectConfig,
+  data: DeviceData,
+  selection?: Partial<CodegenSelection>,
+): PreflightReport {
   const errors: PreflightItem[] = []
   const warnings: PreflightItem[] = []
   const push = (item: PreflightItem) => (item.level === 'error' ? errors : warnings).push(item)
+  const plan = prepareGenerationPlan(config, data, selection)
 
-  for (const c of checkConflicts(config, data, config.unlockedPins ?? [])) {
-    // 时钟错误的 node 定位由下方 validateClock 统一生成，跳过冲突层重复项
-    if (c.code === 'PERIPHERAL_CLOCK_INVALID') continue
+  for (const c of [...plan.errors, ...plan.conflictWarnings, ...plan.featureWarnings]) {
+    // 冲突层时钟错误（无 peripheral）由下方 clockIssues 逐节点重建，保留 node 定位且不重复
+    if (c.code === 'PERIPHERAL_CLOCK_INVALID' && !c.peripheral) continue
     push({ code: c.code, level: c.level, message: c.message, target: conflictTarget(c) })
   }
-
-  const clockCfg = config.clock ?? defaultClock(data.clock)
-  for (const issue of validateClock(data.clock, clockCfg)) {
+  for (const issue of plan.clockIssues) {
     push({
       code: issue.level === 'error' ? 'PERIPHERAL_CLOCK_INVALID' : 'CLOCK_WARNING',
       level: issue.level,

@@ -1,21 +1,14 @@
 // 引脚与信号级规则：引脚存在性 / 可配置性 / HAL 后端不支持 / 特殊引脚锁定 / 重复配置 /
 // 标签重名 / AF 信号重复与 remap 合法性 / ADC 通道重复。
 import { peripheralOfSignal, remapValuesFor } from '@/model/device'
+import { isRustKeyword, labelToIdent, normalizeIdent, pinFieldIdent, sanitizePrefix } from '@/model/naming'
 import type { ConflictContext } from './context'
 
-/** 标签 → Rust 标识符（snake_case），用于重名判定 */
-export function labelToIdent(label: string): string {
-  const s = label
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[^A-Za-z0-9_]/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
-    .toLowerCase()
-  return /^[0-9]/.test(s) ? `_${s}` : s
-}
+// 保留对外导出（原定义位于本文件，测试与旧导入仍可用）。
+export { labelToIdent }
 
 export function runPinRules(ctx: ConflictContext): void {
-  const { data, pins, pinByName, unlocked, push } = ctx
+  const { config, data, pins, pinByName, unlocked, push } = ctx
 
   // ---- 引脚级基础规则 ----
   const seenPins = new Map<string, number>()
@@ -55,11 +48,39 @@ export function runPinRules(ctx: ConflictContext): void {
     if (n > 1) push({ code: 'DUPLICATE_PIN', level: 'error', message: `引脚 ${pin} 被配置了 ${n} 次`, pins: [pin] })
   }
 
-  // ---- 标签重名 ----
-  const labelSeen = new Map<string, string[]>()
+  // ---- 命名前缀 / 关键字校验（warning：生成器已确定性规范化） ----
+  const rawPrefix = config.naming?.prefix?.trim() ?? ''
+  if (rawPrefix) {
+    const safePrefix = sanitizePrefix(rawPrefix)
+    if (safePrefix !== rawPrefix) {
+      push({
+        code: 'RUST_IDENT_INVALID',
+        level: 'warning',
+        message: safePrefix
+          ? `命名前缀「${rawPrefix}」不是合法 Rust 标识符，已规范化为「${safePrefix}」`
+          : `命名前缀「${rawPrefix}」无法生成合法 Rust 标识符，已忽略前缀`,
+      })
+    }
+  }
+  const warnedKeyword = new Set<string>()
   for (const a of pins) {
     if (!a.label) continue
-    const ident = labelToIdent(a.label)
+    const normalized = normalizeIdent(a.label)
+    if (!normalized || !isRustKeyword(normalized) || warnedKeyword.has(a.pin)) continue
+    warnedKeyword.add(a.pin)
+    push({
+      code: 'RUST_IDENT_INVALID',
+      level: 'warning',
+      message: `${a.pin} 的标签「${a.label}」是 Rust 关键字，生成标识符为 ${pinFieldIdent(config, a)}`,
+      pins: [a.pin],
+    })
+  }
+
+  // ---- 最终 Rust 字段名重名（标签回退 / 前缀 / 关键字转义后统一判定） ----
+  const labelSeen = new Map<string, string[]>()
+  for (const a of pins) {
+    if (!pinByName.has(a.pin)) continue
+    const ident = pinFieldIdent(config, a)
     if (!ident) continue
     const arr = labelSeen.get(ident) ?? []
     arr.push(a.pin)
@@ -67,7 +88,12 @@ export function runPinRules(ctx: ConflictContext): void {
   }
   for (const [ident, owners] of labelSeen) {
     if (owners.length > 1) {
-      push({ code: 'DUPLICATE_LABEL', level: 'warning', message: `标签归一化后重名（${ident}）：${owners.join('、')}，生成的 Rust 标识符会冲突`, pins: owners })
+      push({
+        code: 'DUPLICATE_LABEL',
+        level: 'warning',
+        message: `生成的 Rust 标识符重名（${ident}）：${owners.join('、')}，将自动追加后缀区分`,
+        pins: owners,
+      })
     }
   }
 

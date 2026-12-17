@@ -2,7 +2,8 @@
 // ch5xx-hal：Output::new(pin, Level, Speed) / Input::new(pin, Pull)；
 // Speed 是驱动电流档（Low=5mA / High=20mA），不是 ch32 的速度档。ANALOG 引脚不生成 Input/Output。
 import type { DeviceData, GeneratedFile, ProjectConfig } from '@/model/types'
-import { fieldIdent, gpioPins, pinPeriType } from './derive'
+import { pinFieldIdents } from '@/model/naming'
+import { gpioPins, pinPeriType } from './derive'
 import { render } from '../render'
 import { pinIdent, pullVariant } from '../util'
 import * as T from './templates'
@@ -16,8 +17,10 @@ export function renderPins(config: ProjectConfig, data: DeviceData): GeneratedFi
     expr: string
   }[] = []
 
-  for (const a of gpioPins(config, data)) {
-    const ident = fieldIdent(config, a)
+  const pins = gpioPins(config, data)
+  const idents = pinFieldIdents(config, pins)
+  for (const [index, a] of pins.entries()) {
+    const ident = idents[index]!
     if (a.mode === 'OUTPUT') {
       const level = a.params?.level ?? 'LOW'
       const levelName = level === 'HIGH' ? 'High' : 'Low'

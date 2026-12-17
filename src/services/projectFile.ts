@@ -7,14 +7,17 @@ import type {
   ClockConfig,
   ConflictResolution,
   FileGroup,
-  InterruptConfig,
   PeripheralState,
   PinAssignment,
   PinGroup,
   ProjectConfig,
 } from '@/model/types'
 import { DEFAULT_BLE_CONFIG } from '@/model/types/project'
-import { hasDevice } from '@/model/device'
+import { getDeviceData, hasDevice } from '@/model/device'
+import { projectShapeError } from '@/model/projectValidation'
+import { derivePeripheralUsage } from '@/model/peripherals'
+import { findPeripheralDescriptor, peripheralParamConflicts } from '@/model/peripherals/descriptor'
+import { normalizeInterrupts } from '@/model/irq'
 import { HAL_REV } from '@/model/codegen/halRev'
 import { isDesktopApp, saveFileNative } from '@/services/desktop'
 
@@ -127,7 +130,7 @@ export function parseBleConfig(raw: unknown): BleConfig | undefined {
 
 /**
  * 解析 cube.json 文本。
- * 兼容旧工程：仅校验 version 与 chip，其余字段缺失时按 store.loadConfig 的默认策略补全。
+ * 兼容旧工程：先检查结构和器件参数，旧工程可缺省的字段沿用默认值。
  * 未知芯片返回包含芯片名的中文错误，避免用户拿到难以定位的异常。
  * M4.6：先走迁移链；未知字段通过 `{...raw, ...known}` 保留，保证向后兼容。
  */
@@ -153,6 +156,13 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
     return { error: `未知芯片：${chip}（本工具未内置该芯片的数据，请检查型号或升级工具）` }
   }
 
+  // 旧快照的解锁列表只保留字符串，非法值一律不授予解锁权限。
+  const unlockedPins = (Array.isArray(raw.unlockedPins) ? raw.unlockedPins : []).filter(
+    (pin): pin is string => typeof pin === 'string',
+  )
+  const shapeError = projectShapeError({ ...raw, unlockedPins })
+  if (shapeError) return { error: shapeError.message }
+
   // 旧工程可能缺少 naming/groups/clock/peripherals/features/hal：保持宽容，不拒绝导入。
   const naming = isRecord(raw.naming) ? raw.naming : {}
   const features = isRecord(raw.features) ? raw.features : {}
@@ -164,25 +174,7 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
 
   const groups = (Array.isArray(raw.groups) ? raw.groups : []).filter(isRecord) as unknown as PinGroup[]
 
-  // 中断配置：仅接受 { irq: 非空字符串, enabled: boolean, priority: 0..15 整数 }；
-  // 非数组/非法项静默过滤（宽容导入）；旧工程无该字段时不添加属性，保持向后兼容。
-  const interrupts: InterruptConfig[] = []
-  if (Array.isArray(raw.interrupts)) {
-    for (const item of raw.interrupts) {
-      if (!isRecord(item)) continue
-      if (typeof item.irq !== 'string' || item.irq.trim() === '') continue
-      if (typeof item.enabled !== 'boolean') continue
-      if (
-        typeof item.priority !== 'number' ||
-        !Number.isInteger(item.priority) ||
-        item.priority < 0 ||
-        item.priority > 15
-      ) {
-        continue
-      }
-      interrupts.push({ irq: item.irq.trim(), enabled: item.enabled, priority: item.priority })
-    }
-  }
+  const data = getDeviceData(chip)
 
   // features：ble 仅在显式 true 时写出，保持旧工程（无 BLE）的 features 形状不变。
   const featuresOut: ProjectConfig['features'] = {
@@ -207,15 +199,10 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
       : {},
     features: featuresOut,
     hal: { rev: asString(hal.rev).trim() || HAL_REV },
-    // 旧工程无该字段时为空数组；非数组/混入非字符串时忽略非法项（宽容导入，不报错）
-    unlockedPins: (Array.isArray(raw.unlockedPins) ? raw.unlockedPins : []).filter(
-      (p): p is string => typeof p === 'string',
-    ),
+    unlockedPins,
   } as unknown as ProjectConfig
 
-  // 中断：仅接受合法项；非数组（含历史坏值）时删除，避免从 raw 展开时泄漏。
-  if (Array.isArray(raw.interrupts)) config.interrupts = interrupts
-  else delete config.interrupts
+  if (config.interrupts) config.interrupts = normalizeInterrupts(config.interrupts, data.interrupts)
 
   // 生成器信息：仅在 name/version 都为非空字符串时保留（M4.6）。
   const generatorRaw = isRecord(raw.generator) ? raw.generator : undefined
@@ -263,6 +250,22 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
   if (ble) config.ble = ble
   else delete config.ble
 
+  // 旧版选择控件会把数值选项存成字符串，仅恢复器件表中完全匹配的数值。
+  const enabled = new Set(derivePeripheralUsage(config, data).filter(u => u.enabled).map(u => u.id))
+  for (const [id, state] of Object.entries(config.peripherals ?? {})) {
+    const desc = findPeripheralDescriptor(data.peripherals, id)
+    if (!desc) continue
+    for (const [key, spec] of Object.entries(desc.params)) {
+      const value = state.params[key]
+      if (spec.kind !== 'select' || typeof value !== 'string' || spec.options?.includes(value)) continue
+      const match = spec.options?.find(option => typeof option === 'number' && String(option) === value)
+      if (match !== undefined) state.params[key] = match
+    }
+    // 停用实例可保留未完成的参数。AF 自动启用与显式启用使用相同校验。
+    if (!enabled.has(id)) continue
+    const [error] = peripheralParamConflicts(desc, state.params)
+    if (error) return { error: error.message }
+  }
   return { config }
 }
 

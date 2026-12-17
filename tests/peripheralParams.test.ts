@@ -191,14 +191,15 @@ describe('渲染器参数输出（逐字 HAL 枚举）', () => {
   it('SPI：MODE_3（CPOL=1 CPHA=1）+ LSB first + 8MHz', () => {
     const r = generateProject(
       baseConfig({
+        chip: 'CH32V203C8T6',
         peripherals: { SPI1: { enabled: true, params: { mode: 'MODE_3', bitOrder: 'LsbFirst', frequency: 8_000_000 } } },
         pins: [
-          pin('PC5', 'AF', { function: 'SPI1_SCK', remap: 0 }),
-          pin('PC6', 'AF', { function: 'SPI1_MOSI', remap: 0 }),
-          pin('PC7', 'AF', { function: 'SPI1_MISO', remap: 0 }),
+          pin('PA5', 'AF', { function: 'SPI1_SCK', remap: 0 }),
+          pin('PA7', 'AF', { function: 'SPI1_MOSI', remap: 0 }),
+          pin('PA6', 'AF', { function: 'SPI1_MISO', remap: 0 }),
         ],
       }),
-      DATA.v003,
+      DATA.v203,
     )
     expect(r.errors).toEqual([])
     const spi = fileOf(r, 'src/generated/spi.rs')
@@ -206,6 +207,15 @@ describe('渲染器参数输出（逐字 HAL 枚举）', () => {
     expect(spi).toContain('cfg.bit_order = hal::spi::BitOrder::LsbFirst;')
     expect(spi).toContain('cfg.frequency = hal::time::Hertz::hz(8_000_000);')
     expect(spi).toContain('CPOL=1 CPHA=1')
+  })
+
+  it('V003 的 SPI 仅支持 MSB，阻止生成缺失的 LsbFirst 枚举', () => {
+    const config = baseConfig({
+      peripherals: { SPI1: { enabled: true, params: { bitOrder: 'LsbFirst' } } },
+    })
+    expect(generateProject(config, DATA.v003).errors).toContainEqual(expect.objectContaining({
+      code: 'PERIPHERAL_PARAM_INVALID', peripheral: 'SPI1', parameter: 'bitOrder',
+    }))
   })
 
   it('I2C：Fast 模式 400kHz + Duty16_9', () => {
